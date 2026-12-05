@@ -1,0 +1,79 @@
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 11px;
+  font: 600 11.5px var(--font);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.badge.tone-red { background: #fce8e6; color: #c5221f; }
+.badge.tone-amber { background: #fef7e0; color: #b06000; }
+.badge.tone-green { background: #e6f4ea; color: #137333; }
+.badge.tone-blue { background: #e8f0fe; color: #1967d2; }
+.badge.tone-purple { background: #f3e8fd; color: #8430ce; }
+.badge.tone-gray { background: #f1f3f4; color: #3c4043; }
+
+.progress {
+  width: 100%;
+  border-radius: 99px;
+  background: #e8eaed;
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  transition: width 400ms ease;
+}
+
+.progress.tone-red .progress-fill { background: #d93025; }
+.progress.tone-amber .progress-fill { background: #f29900; }
+.progress.tone-green .progress-fill { background: #1e8e3e; }
+.progress.tone-blue .progress-fill { background: #1a73e8; }
+.progress.tone-purple .progress-fill { background: #9334e6; }
+.progress.tone-gray .progress-fill { background: #80868b; }
+
+.metric {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.metric-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.metric-label {
+  color: #5f6368;
+  font: 500 12.5px var(--font);
+}
+
+.metric-value {
+  color: #202124;
+  font: 600 13px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.signal-meter {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 16px;
+}
+
+.signal-bar {
+  width: 4px;
+  border-radius: 1px;
+  background: #dadce0;
+}
+
+.signal-meter.tone-green .signal-bar.is-on { background: #1e8e3e; }
+.signal-meter.tone-amber .signal-bar.is-on { background: #f29900; }
+.signal-meter.tone-red .signal-bar.is-on { background: #d93025; }

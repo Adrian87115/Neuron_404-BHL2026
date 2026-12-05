@@ -1,0 +1,13 @@
+# Offline data bridge. Requires Python 3.10 or newer.
+#
+# Only two third-party packages. SQLite ships with Python, and the dropzone
+# watcher uses simple polling, so "watchfiles" is not needed.
+#
+# To install on a machine with no internet, first run this on a connected
+# machine with the same OS and Python version:
+#     pip download -r requirements.txt -d wheels
+# then copy the "wheels" folder over and run:
+#     pip install --no-index --find-links=wheels -r requirements.txt
+
+fastapi>=0.110
+uvicorn>=0.29

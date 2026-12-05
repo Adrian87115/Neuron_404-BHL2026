@@ -1,0 +1,62 @@
+.tactical-map {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 0;
+  background: #f1f3f4;
+  font-family: var(--font);
+}
+
+.tactical-map .procedural-tile {
+  image-rendering: auto;
+}
+
+/* Google-Maps-style zoom card (bottom-right). */
+.tactical-map .leaflet-bottom.leaflet-right {
+  margin: 0 16px 24px 0;
+}
+
+.tactical-map .leaflet-control-zoom.leaflet-bar {
+  border: none;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+  margin: 0;
+}
+
+.tactical-map .leaflet-control-zoom a {
+  width: 40px;
+  height: 40px;
+  line-height: 38px;
+  font: 400 22px/38px var(--font);
+  color: #666;
+  background: #fff;
+  border: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.tactical-map .leaflet-control-zoom a:first-child {
+  border-bottom: 1px solid #e6e6e6;
+  border-radius: 0;
+}
+
+.tactical-map .leaflet-control-zoom a:last-child {
+  border-radius: 0;
+}
+
+.tactical-map .leaflet-control-zoom a:hover {
+  background: #f1f3f4;
+  color: #202124;
+}
+
+.tactical-map .leaflet-control-zoom a.leaflet-disabled {
+  color: #c4c7c5;
+  background: #fff;
+}
+
+.tactical-map .leaflet-control-zoom a:focus-visible {
+  outline: 2px solid #1a73e8;
+  outline-offset: -2px;
+}
