@@ -69,7 +69,7 @@ TOOLS = [
         "name": "resume_simulation", "description": "Resume the drones.",
         "parameters": {"type": "object", "properties": {}, "required": []}}},
     {"type": "function", "function": {
-        "name": "get_output_paths", "description": "Paths of the map (map.html), report and latest plan.",
+        "name": "get_output_paths", "description": "Dashboard URL and paths of the report and latest plan.",
         "parameters": {"type": "object", "properties": {}, "required": []}}},
     {"type": "function", "function": {
         "name": "focus_drones",
@@ -192,6 +192,12 @@ class DroNetAgent(Agent):
         self.app = app
         self.conn: Any = None
         self.sessions: dict[str, Session] = {}
+        self._background: set[asyncio.Task] = set()
+
+    def _spawn(self, coro) -> None:
+        task = asyncio.create_task(coro)
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
 
     def on_connect(self, conn) -> None:
         self.conn = conn
@@ -211,8 +217,8 @@ class DroNetAgent(Agent):
         sid = uuid.uuid4().hex
         self.sessions[sid] = Session()
         log.info("New session %s (cwd=%s)", sid, cwd)
-        if self.app.cfg.open_map_on_session:
-            self.app.open_map()
+        if self.app.cfg.open_dashboard_on_session:
+            self._spawn(self.app.open_dashboard())
         asyncio.get_running_loop().call_later(0.1, lambda: asyncio.create_task(self._send_commands(sid)))
         return NewSessionResponse(session_id=sid)
 
@@ -265,7 +271,12 @@ class DroNetAgent(Agent):
         tools_called, corrected = 0, False
         for _ in range(MAX_TOOL_ROUNDS):
             messages = [{"role": "system", "content": system_prompt(self._state_snapshot())}] + _trim(session.history)
-            res = await llm.chat(messages, model=cfg.text_model, tools=TOOLS, purpose="agent")
+            self.app.feed.step = t("feed.chat", text=text[:80])
+            self.app.feed.changed()
+            try:
+                res = await llm.chat(messages, model=cfg.text_model, tools=TOOLS, purpose="agent")
+            finally:
+                self.app.feed.step = None
             if not res.tool_calls and not tools_called and not corrected and ACTION_CLAIM.search(_ascii(res.content)):
                 # The model claims an action it did not perform: make it call the tool instead.
                 log.warning("Model claimed an action without a tool call: %r", res.content[:200])
@@ -314,12 +325,14 @@ class DroNetAgent(Agent):
             await self._run_tool(sid, uuid.uuid4().hex[:8], "create_action_plan", {})
         elif cmd in ("pause", "pauza"):
             app.sim.pause()
+            app.feed.note(t("msg.paused"))
             await self._say(sid, t("msg.paused"))
         elif cmd in ("resume", "wznow"):
             app.sim.resume()
+            app.feed.note(t("msg.resumed"))
             await self._say(sid, t("msg.resumed"))
         elif cmd in ("map", "mapa"):
-            opened = app.open_map()
+            opened = await app.open_dashboard()
             await self._say(sid, (t("msg.map_opened") if opened else t("msg.map_open_failed")) + "\n\n"
                             + self._paths_text())
         elif cmd == "reset":
@@ -366,7 +379,9 @@ class DroNetAgent(Agent):
         lines = []
         for d in self.app.sim.status()["drones"]:
             focus = d["focus"]["label"] if d["focus"] else "whole area"
-            lines.append(f"- {d['id']}: {d['state']}, battery {d['battery']:.0f}%, patrol area: {focus}")
+            wp = d["target"] if d["target"] and d["target"]["kind"] == "operator" else None
+            wp_text = f", flying to operator waypoint {wp['lat']:.5f}, {wp['lon']:.5f}" if wp else ""
+            lines.append(f"- {d['id']}: {d['state']}, battery {d['battery']:.0f}%, patrol area: {focus}{wp_text}")
         incs = self.app.incidents(limit=8)
         lines.append("Incidents, most severe first:" if incs else "Incidents: none yet.")
         for i in incs:
@@ -376,7 +391,7 @@ class DroNetAgent(Agent):
         return "\n".join(lines)
 
     def _paths_text(self) -> str:
-        return t("msg.map", map_url=C.MAP_PATH.as_uri(), report_url=C.REPORT_PATH.as_uri(),
+        return t("msg.map", map_url=self.app.services.dashboard_url, report_url=C.REPORT_PATH.as_uri(),
                  plan_url=C.PLAN_PATH.as_uri() if C.PLAN_PATH.exists() else "-")
 
     async def _run_tool(self, sid: str, call_id: str, name: str, args: dict) -> str:
@@ -395,16 +410,24 @@ class DroNetAgent(Agent):
             elif name == "get_incident":
                 result = json.dumps(self._incident(int(args.get("id", 0))), ensure_ascii=False)
             elif name == "create_action_plan":
-                plan = await create_action_plan(app.conn, app.cfg, app.llm,
-                                                progress=lambda msg: self._tool_progress(sid, call_id, msg))
+                app.feed.step = t("feed.planning")
+                app.feed.changed()
+                try:
+                    plan = await create_action_plan(app.conn, app.cfg, app.llm,
+                                                    progress=lambda msg: self._tool_progress(sid, call_id, msg))
+                finally:
+                    app.feed.step = None
+                app.feed.note(t("feed.plan_done"))     # instructions + citations now appear per danger
                 await self._say(sid, plan + "\n\n")
                 shown = C.PLAN_PATH.as_uri()
                 result = "The plan was shown to the operator and saved to " + str(C.PLAN_PATH)
             elif name == "pause_simulation":
                 app.sim.pause()
+                app.feed.note(t("msg.paused"))
                 result = t("msg.paused")
             elif name == "resume_simulation":
                 app.sim.resume()
+                app.feed.note(t("msg.resumed"))
                 result = t("msg.resumed")
             elif name == "get_output_paths":
                 result = self._paths_text()
@@ -492,21 +515,13 @@ class DroNetAgent(Agent):
         """Proactive message: the coordinator tells the operator about a serious incident by itself."""
         kind = t(f"alert.{inc['alert']}")
         review = f" ({t('alert.unconfirmed')})" if inc["needs_review"] else ""
-        header = (f"🚨 **{kind} #{inc['id']}: {inc['type_label']}, {t('map.severity').lower()} {inc['severity']}/5, "
-                  f"{t('map.people').lower()}: {inc['visible_people']}**{review}\n\n")
-        try:
-            blocks = [TextContentBlock(text=header)]
-            blocks += await chatmedia.photo_blocks(self.app.cfg, inc["photo_path"] or "",
-                                                   chatmedia.incident_caption(inc))
-            blocks.append(TextContentBlock(text=t("alert.next", id=inc["id"]) + "\n\n"))
-        except Exception:
-            log.exception("Building alert message failed")
-            blocks = [TextContentBlock(text=header)]
-        line = (f"- {kind} #{inc['id']}: {inc['type_label']} {inc['severity']}/5, "
-                f"{t('map.people').lower()} {inc['visible_people']}{review} → `/incident {inc['id']}`")
+        # One short line (no photo): the operator opens details with /incident N when needed.
+        line = (f"🚨 **{kind} #{inc['id']}** · {inc['type_label']} {inc['severity']}/5 · "
+                f"{t('map.people').lower()}: {inc['visible_people']}{review} → `/incident {inc['id']}`")
+        blocks = [TextContentBlock(text=line + "\n\n")]
         for sid, session in list(self.sessions.items()):
             if session.task is None:          # not answering right now → might not be shown, repeat it later
-                session.pending_alerts.append(line)
+                session.pending_alerts.append("- " + line.removeprefix("🚨 "))
             try:
                 for block in blocks:
                     await self.conn.session_update(session_id=sid, update=AgentMessageChunk(content=block))

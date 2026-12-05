@@ -40,61 +40,32 @@
   flex-wrap: wrap;
 }
 
-/* ---------- Stepper ---------- */
-.pipeline {
-  display: flex;
+/* ---------- Current step (free text from the agent) ---------- */
+.current-step {
+  display: inline-flex;
   align-items: center;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.pipeline-step {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  color: #9aa0a6;
-  font: 600 10.5px var(--font);
-  letter-spacing: 0.05em;
-}
-
-.step-dot {
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  font: 700 9px var(--font);
-  background: rgba(255, 255, 255, 0.08);
-  color: #bdc1c6;
-}
-
-.step-sep {
-  margin: 0 3px;
-  color: #5f6368;
-}
-
-.pipeline-step.is-done {
-  color: #81c995;
-}
-
-.pipeline-step.is-done .step-dot {
-  background: rgba(52, 168, 83, 0.25);
-  color: #81c995;
-}
-
-.pipeline-step.is-active .step-label {
-  padding: 2px 6px;
-  border-radius: 8px;
-  background: rgba(66, 133, 244, 0.22);
+  gap: 6px;
+  flex: 1 1 200px;
+  min-width: 0;
   color: #8ab4f8;
 }
 
-.pipeline-step.is-active .step-dot {
-  background: #4285f4;
-  color: #fff;
-  box-shadow: 0 0 0 0 rgba(66, 133, 244, 0.6);
+.current-step svg {
+  flex: none;
   animation: step-pulse 1.8s ease-out infinite;
+  border-radius: 50%;
+}
+
+.current-step-text {
+  min-width: 0;
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: rgba(66, 133, 244, 0.22);
+  color: #d2e3fc;
+  font: 600 12px var(--font);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @keyframes step-pulse {
@@ -181,13 +152,12 @@
 }
 
 .ribbon-toggle:focus-visible,
-.thought:focus-visible,
-.pill-tie:focus-visible {
+.thought:focus-visible {
   outline: 2px solid #8ab4f8;
   outline-offset: 1px;
 }
 
-/* ---------- Thought summary (one line; click for the full text) ---------- */
+/* ---------- Thought summary (one line; click for the thought steps) ---------- */
 .thought {
   display: flex;
   gap: 7px;
@@ -218,6 +188,61 @@
 
 .thought.is-open p {
   white-space: normal;
+}
+
+.thought-count {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  padding-left: 8px;
+  color: #9aa0a6;
+  font: 600 11px var(--font);
+  white-space: nowrap;
+}
+
+.thought-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 180px;
+  margin: 2px 0 3px;
+  padding: 6px 8px;
+  overflow-y: auto;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  list-style: none;
+  animation: steps-in 160ms ease-out;
+}
+
+@keyframes steps-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+.thought-steps li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  color: #bdc1c6;
+  font: 400 12px/1.35 var(--font);
+}
+
+.thought-steps li.is-latest {
+  color: #fff;
+}
+
+.thought-index {
+  flex: none;
+  min-width: 16px;
+  color: #8ab4f8;
+  font: 700 10.5px var(--font-mono);
+  text-align: right;
+}
+
+.thought-empty {
+  color: #9aa0a6;
 }
 
 /* ---------- Minimized pill ---------- */
@@ -259,165 +284,14 @@
 .pill-status.is-mid { color: #fdd663; }
 .pill-status.is-low { color: #f28b82; }
 
-.pill-tie {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  padding: 0 9px 0 7px;
-  border: none;
-  border-radius: 11px;
-  font: 700 11px var(--font);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.pill-tie.is-pending {
-  background: #fbbc04;
-  color: #202124;
-  animation: tie-pulse 1.6s ease-out infinite;
-}
-
-.pill-tie.is-sent {
-  background: rgba(52, 211, 153, 0.2);
-  color: #6ee7b7;
-}
-
-@keyframes tie-pulse {
-  0% { box-shadow: 0 0 0 0 rgba(251, 188, 4, 0.7); }
-  70% { box-shadow: 0 0 0 7px rgba(251, 188, 4, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(251, 188, 4, 0); }
+.pill-step {
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pill-tie.is-pending,
-  .pipeline-step.is-active .step-dot { animation: none; }
+  .current-step svg,
+  .thought-steps { animation: none; }
 }
 
-/* ---------- Tie-breaker ---------- */
-.tie-breaker {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 6px 8px;
-  border-radius: 9px;
-  background: rgba(251, 188, 4, 0.12);
-  border: 1px solid rgba(251, 188, 4, 0.45);
-  animation: tie-in 220ms ease-out;
-}
-
-.tie-breaker.is-sent {
-  background: rgba(52, 211, 153, 0.1);
-  border-color: rgba(52, 211, 153, 0.45);
-}
-
-@keyframes tie-in {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: none; }
-}
-
-.tie-head {
-  display: flex;
-  align-items: baseline;
-  gap: 7px;
-  color: #fdd663;
-}
-
-.tie-head svg {
-  flex: none;
-  align-self: center;
-}
-
-.tie-kicker {
-  flex: none;
-  font: 700 10.5px var(--font);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.tie-sent,
-.tie-error {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-  align-self: center;
-  padding: 1px 7px;
-  border-radius: 9px;
-  font: 700 10.5px var(--font);
-  letter-spacing: 0.05em;
-}
-
-.tie-sent {
-  background: rgba(52, 211, 153, 0.2);
-  color: #6ee7b7;
-}
-
-.tie-error {
-  background: rgba(242, 139, 130, 0.2);
-  color: #f28b82;
-}
-
-.tie-prompt {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  color: #fff;
-  font: 500 13px/1.35 var(--font);
-}
-
-.tie-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.tie-option {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 26px;
-  padding: 0 11px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 13px;
-  background: rgba(255, 255, 255, 0.08);
-  color: #fff;
-  font: 600 12px var(--font);
-  cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
-}
-
-.tie-option:hover:not(:disabled) {
-  background: rgba(138, 180, 248, 0.25);
-  border-color: #8ab4f8;
-}
-
-.tie-option.is-chosen {
-  background: #8ab4f8;
-  border-color: #8ab4f8;
-  color: #202124;
-}
-
-.tie-option:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.tie-option:focus-visible {
-  outline: 2px solid #8ab4f8;
-  outline-offset: 2px;
-}
-
-.tie-empty {
-  color: #bdc1c6;
-  font: 400 12.5px var(--font);
-}
-
-.spin {
-  animation: spin 0.9s linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}

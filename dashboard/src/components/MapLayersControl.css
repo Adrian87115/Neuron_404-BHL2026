@@ -101,6 +101,24 @@
   border-radius: 2px;
 }
 
+.sw-heading {
+  height: 0;
+  margin-top: 6px;
+  border-top: 2px dashed #1a73e8;
+}
+
+.sw-heading::after {
+  content: '';
+  position: absolute;
+  right: -3px;
+  top: -6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 2px solid #1a73e8;
+  background: #fff;
+}
+
 .sw-link {
   height: 0;
   border-top: 2.5px dotted #1a73e8;

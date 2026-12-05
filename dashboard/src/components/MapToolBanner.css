@@ -1,0 +1,35 @@
+.map-tool-banner {
+  position: fixed;
+  left: 50%;
+  bottom: 100px;
+  transform: translateX(-50%);
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 32px);
+  padding: 8px 8px 8px 16px;
+  border-radius: 22px;
+  background: #1a73e8;
+  color: #fff;
+  font: 500 14px var(--font);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+.map-tool-banner .icon-btn {
+  color: #fff;
+}
+
+.map-tool-key {
+  opacity: 0.8;
+  font-weight: 400;
+}
+
+.map-tool-banner.is-notice {
+  padding: 8px 16px;
+  background: #3c4043;
+}
+
+.map-tool-banner.is-error {
+  background: #c5221f;
+}

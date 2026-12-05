@@ -1,18 +1,9 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import {
-  Database,
-  Drone as DroneIcon,
-  HardHat,
-  LayoutGrid,
-  Search,
-  Stethoscope,
-  WifiOff,
-  X,
-  type LucideIcon,
-} from 'lucide-react';
+import { Database, Drone as DroneIcon, LayoutGrid, Search, WifiOff, X, type LucideIcon } from 'lucide-react';
 import type { DisasterEvent, Drone, Lens } from '../types';
+import { DANGER_TYPES, dangerInfo, isDangerFilter } from '../danger';
 import { matchesQuery } from '../lens';
-import { hazardIcon } from '../map/icons';
+import { formatSimSeconds } from '../map/overlays';
 import './TopBar.css';
 
 export type SearchResult = { kind: 'event'; item: DisasterEvent } | { kind: 'drone'; item: Drone };
@@ -26,24 +17,26 @@ export interface TopBarProps {
   drones: Drone[];
   onPickResult: (r: SearchResult) => void;
   simTime: number | null;
+  /** The simulation clock as sent by the agent (ISO-8601), shown as HH:MM:SS UTC. */
+  simTimeIso?: string | null;
   connection: ConnectionState;
   lens: Lens;
   onLensChange: (lens: Lens) => void;
 }
 
-const LENSES: { id: Lens; label: string; icon: LucideIcon }[] = [
+/** All, one pill per danger type (filters and dims the map pins), then Drones and Resources. */
+const LENSES: { id: Lens; label: string; icon: LucideIcon; color?: string }[] = [
   { id: 'all', label: 'All', icon: LayoutGrid },
-  { id: 'medics', label: 'Medics', icon: Stethoscope },
-  { id: 'engineers', label: 'Engineers', icon: HardHat },
+  ...DANGER_TYPES.map(({ id, label, icon, color }) => ({ id, label, icon, color })),
   { id: 'drones', label: 'Drones', icon: DroneIcon },
   { id: 'resources', label: 'Resources', icon: Database },
 ];
 
 const MAX_RESULTS = 8;
 
-export function formatSimTime(t: number | null): string {
-  if (t === null) return 'T+--';
-  return `T+${Math.max(0, Math.floor(t))}s`;
+export function formatSimTime(t: number | null, iso?: string | null): string {
+  if (t === null && !iso) return 'T+--';
+  return formatSimSeconds(t ?? undefined, iso) ?? 'T+--';
 }
 
 export function TopBar({
@@ -53,6 +46,7 @@ export function TopBar({
   drones,
   onPickResult,
   simTime,
+  simTimeIso = null,
   connection,
   lens,
   onLensChange,
@@ -67,6 +61,12 @@ export function TopBar({
     const dr = drones.filter((d) => matchesQuery(d, query)).map((item) => ({ kind: 'drone' as const, item }));
     return [...ev, ...dr];
   }, [events, drones, query]);
+
+  const counts = useMemo(() => {
+    const byType = new Map<string, number>();
+    for (const e of events) byType.set(e.danger_type, (byType.get(e.danger_type) ?? 0) + 1);
+    return byType;
+  }, [events]);
 
   const shown = results.slice(0, MAX_RESULTS);
   const open = focused && query.trim().length > 0;
@@ -106,10 +106,10 @@ export function TopBar({
             ref={inputRef}
             className="search-input"
             type="text"
-            placeholder="Search events, drones, hazards"
+            placeholder="Search dangers, drones"
             value={query}
             spellCheck={false}
-            aria-label="Search events and drones"
+            aria-label="Search dangers and drones"
             role="combobox"
             aria-expanded={open}
             aria-controls="search-results"
@@ -133,20 +133,22 @@ export function TopBar({
             </button>
           )}
           <span className="search-divider" aria-hidden />
-          <span className="sim-time" title="Simulation time">
+          <span className="sim-time" title={simTimeIso ? `Simulation time ${simTimeIso}` : 'Simulation time'}>
             <span className={`conn-dot is-${connection}`} title={connectionLabel} aria-label={connectionLabel} />
-            {formatSimTime(simTime)}
+            {formatSimTime(simTime, simTimeIso)}
           </span>
         </div>
 
         {open && (
           <ul id="search-results" className="search-results" role="listbox">
-            {shown.length === 0 && <li className="search-empty">No matching events or drones</li>}
+            {shown.length === 0 && <li className="search-empty">No matching dangers or drones</li>}
             {shown.map((r, i) => {
-              const Icon = r.kind === 'event' ? hazardIcon(r.item.hazard_type) : DroneIcon;
+              const Icon = r.kind === 'event' ? dangerInfo(r.item.danger_type).icon : DroneIcon;
               const title = r.kind === 'event' ? r.item.title : r.item.name;
               const meta =
-                r.kind === 'event' ? `${r.item.id} · ${r.item.hazard_type}` : `${r.item.id} · ${r.item.status}`;
+                r.kind === 'event'
+                  ? `${r.item.id} · ${dangerInfo(r.item.danger_type).label}`
+                  : `${r.item.id} · ${r.item.status}`;
               return (
                 <li
                   key={`${r.kind}:${r.item.id}`}
@@ -174,19 +176,24 @@ export function TopBar({
         )}
       </div>
 
-      <nav className="lens-pills" aria-label="Tactical role lens">
-        {LENSES.map(({ id, label, icon: Icon }) => (
-          <button
-            key={id}
-            type="button"
-            className={`lens-pill${lens === id ? ' is-active' : ''}`}
-            aria-pressed={lens === id}
-            onClick={() => onLensChange(id)}
-          >
-            <Icon size={15} aria-hidden />
-            {label}
-          </button>
-        ))}
+      <nav className="lens-pills" aria-label="Filter the map by danger type">
+        {LENSES.map(({ id, label, icon: Icon, color }) => {
+          const count = isDangerFilter(id) ? (counts.get(id) ?? 0) : null;
+          return (
+            <button
+              key={id}
+              type="button"
+              className={`lens-pill${lens === id ? ' is-active' : ''}${count === 0 ? ' is-empty' : ''}`}
+              aria-pressed={lens === id}
+              title={count === null ? undefined : `${count} ${label} danger${count === 1 ? '' : 's'}`}
+              onClick={() => onLensChange(id)}
+            >
+              <Icon size={15} aria-hidden style={color && lens !== id ? { color } : undefined} />
+              {label}
+              {count !== null && <span className="lens-count">{count}</span>}
+            </button>
+          );
+        })}
       </nav>
 
       {connection === 'offline' && (

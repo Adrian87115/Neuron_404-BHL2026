@@ -1,23 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, BrainCircuit, Check, ChevronDown, ChevronRight, ChevronUp, Cpu, Loader2, RotateCcw } from 'lucide-react';
-import type { AiStream, TieBreaker } from '../types';
-import { PIPELINE_STAGES } from '../types';
-import { postOperatorAction } from '../api';
+import { useEffect, useState } from 'react';
+import { Activity, BrainCircuit, ChevronDown, ChevronUp, Cpu } from 'lucide-react';
+import type { AiThinking } from '../types';
 import './AiRibbon.css';
 
 export interface AiRibbonProps {
-  stream: AiStream | null;
+  thinking: AiThinking | null;
   /** Shift right to make room for the open left drawer. */
   drawerOpen: boolean;
 }
 
-type SendState =
-  | { status: 'idle' }
-  | { status: 'sending'; choice: string }
-  | { status: 'sent'; choice: string }
-  | { status: 'error'; choice: string; message: string };
-
-const IDLE: SendState = { status: 'idle' };
 const STORAGE_KEY = 'tactical-dashboard.aiRibbon';
 
 /** Minimized/expanded preference, persisted in localStorage (offline-safe). */
@@ -40,124 +31,30 @@ function useMinimized(): [boolean, (next: boolean) => void] {
 }
 
 /**
- * Send state for the pending tie-breaker. Lives in the ribbon (not the prompt)
- * so minimizing and re-expanding keeps "SENT TO BRIDGE"; a new tie-breaker id
- * starts fresh.
+ * Read-only view of the agent's reasoning (`ai_thinking`): whatever step it
+ * reports, the model, its confidence and a summary. Clicking the summary
+ * expands the list of thought steps. Operator decisions are made in JetBrains
+ * Air, not here.
  */
-function useTieBreakerSend(tie: TieBreaker | null): [SendState, (choice: string) => void] {
-  const [entry, setEntry] = useState<{ tieId: string; state: SendState } | null>(null);
-  const state = tie && entry?.tieId === tie.id ? entry.state : IDLE;
-  const tieId = tie?.id ?? null;
-
-  const choose = useCallback(
-    (choice: string) => {
-      if (!tieId || state.status === 'sending' || state.status === 'sent') return;
-      setEntry({ tieId, state: { status: 'sending', choice } });
-      postOperatorAction('TIE_BREAKER', tieId, { choice }).then(
-        () => setEntry({ tieId, state: { status: 'sent', choice } }),
-        (err: unknown) => {
-          const message = err instanceof Error ? err.message : 'Request failed';
-          setEntry({ tieId, state: { status: 'error', choice, message } });
-        },
-      );
-    },
-    [tieId, state.status],
-  );
-  return [state, choose];
-}
-
-function PipelineStepper({ stage }: { stage: AiStream['pipeline_stage'] | null }) {
-  const activeIndex = stage ? PIPELINE_STAGES.indexOf(stage) : -1;
-  return (
-    <ol className="pipeline" aria-label="AI pipeline stage">
-      {PIPELINE_STAGES.map((s, i) => {
-        const state = i < activeIndex ? 'done' : i === activeIndex ? 'active' : 'todo';
-        return (
-          <li key={s} className={`pipeline-step is-${state}`} aria-current={state === 'active' ? 'step' : undefined}>
-            <span className="step-dot">{state === 'done' ? <Check size={9} strokeWidth={3.5} /> : i + 1}</span>
-            <span className="step-label">{s}</span>
-            {i < PIPELINE_STAGES.length - 1 && <ChevronRight className="step-sep" size={12} aria-hidden />}
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-function TieBreakerPrompt({ tie, state, onChoose }: { tie: TieBreaker; state: SendState; onChoose: (choice: string) => void }) {
-  const locked = state.status === 'sending' || state.status === 'sent';
-  return (
-    <div className={`tie-breaker is-${state.status}`} role="alert">
-      <div className="tie-head">
-        <AlertTriangle size={14} aria-hidden />
-        <span className="tie-kicker">Tie-breaker</span>
-        <p className="tie-prompt">{tie.prompt}</p>
-        {state.status === 'sent' && (
-          <span className="tie-sent">
-            <Check size={12} strokeWidth={3} aria-hidden /> SENT TO BRIDGE
-          </span>
-        )}
-        {state.status === 'error' && (
-          <span className="tie-error" title={state.message}>
-            <RotateCcw size={12} aria-hidden /> NOT SENT — TAP TO RETRY
-          </span>
-        )}
-      </div>
-      <div className="tie-options">
-        {tie.options.map((option) => {
-          const chosen = 'choice' in state && state.choice === option;
-          return (
-            <button
-              key={option}
-              type="button"
-              className={`tie-option${chosen ? ' is-chosen' : ''}`}
-              disabled={locked && !chosen}
-              aria-pressed={chosen}
-              onClick={() => onChoose(option)}
-            >
-              {chosen && state.status === 'sending' && <Loader2 className="spin" size={13} aria-hidden />}
-              {chosen && state.status === 'sent' && <Check size={13} strokeWidth={3} aria-hidden />}
-              {option}
-            </button>
-          );
-        })}
-        {tie.options.length === 0 && <span className="tie-empty">No options provided by the bridge.</span>}
-      </div>
-    </div>
-  );
-}
-
-export function AiRibbon({ stream, drawerOpen }: AiRibbonProps) {
+export function AiRibbon({ thinking, drawerOpen }: AiRibbonProps) {
   const [minimized, setMinimized] = useMinimized();
-  const [thoughtOpen, setThoughtOpen] = useState(false);
-  const confidence = Math.round(stream?.confidence_pct ?? 0);
+  const [stepsOpen, setStepsOpen] = useState(false);
+  const confidence = Math.round(thinking?.confidence_pct ?? 0);
   const confTone = confidence >= 75 ? 'high' : confidence >= 45 ? 'mid' : 'low';
-  const stage = stream?.pipeline_stage ?? null;
-  const tie = stream?.pending_tie_breaker ?? null;
-  const [send, choose] = useTieBreakerSend(tie);
-  const thought = stream?.thought_summary || 'Waiting for the AI pipeline…';
+  const step = thinking?.current_step || 'Waiting for the AI agent…';
+  const summary = thinking?.thought_summary || 'No reasoning reported yet.';
+  const steps = thinking?.thought_steps ?? [];
   const dock = `ai-ribbon-dock${drawerOpen ? ' with-drawer' : ''}`;
 
   if (minimized) {
-    const awaiting = tie !== null && send.status !== 'sent';
     return (
       <div className={dock}>
-        <section className="ai-pill" aria-label="AI thought stream (minimized)">
-          <span className={`pill-status is-${confTone}`} title={thought}>
+        <section className="ai-pill" aria-label="AI thinking (minimized)">
+          <span className={`pill-status is-${confTone}`} title={`${step}\n${summary}`}>
             <BrainCircuit size={14} aria-hidden />
-            AI: {stage ?? '—'} · {stream ? `${confidence}%` : '—'}
+            <span className="pill-step">AI: {step}</span>
+            <span className="pill-confidence">· {thinking ? `${confidence}%` : '—'}</span>
           </span>
-          {tie && (
-            <button
-              type="button"
-              className={`pill-tie${awaiting ? ' is-pending' : ' is-sent'}`}
-              onClick={() => setMinimized(false)}
-              title={tie.prompt}
-            >
-              {awaiting ? <AlertTriangle size={12} aria-hidden /> : <Check size={12} strokeWidth={3} aria-hidden />}
-              {awaiting ? '1 Tie-Breaker' : 'Tie-Breaker sent'}
-            </button>
-          )}
           <button type="button" className="ribbon-toggle" onClick={() => setMinimized(false)} aria-label="Expand AI ribbon">
             <ChevronUp size={14} aria-hidden /> Expand
           </button>
@@ -168,15 +65,16 @@ export function AiRibbon({ stream, drawerOpen }: AiRibbonProps) {
 
   return (
     <div className={dock}>
-      <section className="ai-ribbon" aria-label="AI thought stream">
-        {tie && <TieBreakerPrompt tie={tie} state={send} onChoose={choose} />}
-
+      <section className="ai-ribbon" aria-label="AI thinking">
         <div className="ribbon-row">
-          <PipelineStepper stage={stage} />
+          <span className="current-step" title={step} aria-live="polite">
+            <Activity size={14} aria-hidden />
+            <span className="current-step-text">{step}</span>
+          </span>
           <div className="ribbon-telemetry">
-            <span className="model-badge" title={`Active model: ${stream?.active_model ?? 'unknown'}`}>
+            <span className="model-badge" title={`Active model: ${thinking?.active_model ?? 'unknown'}`}>
               <Cpu size={12} aria-hidden />
-              {stream?.active_model ?? '—'}
+              {thinking?.active_model ?? '—'}
             </span>
             <span className="confidence" title="Model confidence">
               <span className="confidence-track">
@@ -192,14 +90,36 @@ export function AiRibbon({ stream, drawerOpen }: AiRibbonProps) {
 
         <button
           type="button"
-          className={`thought${thoughtOpen ? ' is-open' : ''}`}
-          onClick={() => setThoughtOpen((v) => !v)}
-          aria-expanded={thoughtOpen}
-          title={thoughtOpen ? 'Collapse' : thought}
+          className={`thought${stepsOpen ? ' is-open' : ''}`}
+          onClick={() => setStepsOpen((v) => !v)}
+          aria-expanded={stepsOpen}
+          aria-controls="ai-thought-steps"
+          title={stepsOpen ? 'Hide thought steps' : 'Show thought steps'}
         >
           <BrainCircuit size={14} aria-hidden />
-          <p>{thought}</p>
+          <p>{summary}</p>
+          {steps.length > 0 && (
+            <span className="thought-count">
+              {steps.length} step{steps.length === 1 ? '' : 's'}
+              {stepsOpen ? <ChevronDown size={12} aria-hidden /> : <ChevronUp size={12} aria-hidden />}
+            </span>
+          )}
         </button>
+
+        {stepsOpen && (
+          <ol id="ai-thought-steps" className="thought-steps">
+            {steps.length === 0 ? (
+              <li className="thought-empty">The agent has not reported any steps.</li>
+            ) : (
+              steps.map((text, i) => (
+                <li key={`${i}-${text}`} className={i === steps.length - 1 ? 'is-latest' : undefined}>
+                  <span className="thought-index">{i + 1}</span>
+                  <span>{text}</span>
+                </li>
+              ))
+            )}
+          </ol>
+        )}
       </section>
     </div>
   );

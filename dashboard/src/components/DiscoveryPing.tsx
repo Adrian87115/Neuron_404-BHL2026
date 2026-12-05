@@ -8,14 +8,14 @@ import './markers.css';
 const SIZE: L.PointTuple = [120, 120];
 const ANCHOR: L.PointTuple = [60, 60];
 
-/** "NEW · D-01", or "NEW · RADIO DISPATCH" for a non-drone source, or just "NEW". */
+/** "NEW · D_01", or just "NEW" when nobody is credited. */
 export function pingLabel(pulse: DiscoveryPulse): string {
   const who = pulse.droneIds[0];
-  return who ? `NEW · ${who.replace(/_/g, ' ')}` : 'NEW';
+  return who ? `NEW · ${who}` : 'NEW';
 }
 
 /**
- * Expanding radar-ping rings plus a brief "NEW · D-01" tag at a newly
+ * Expanding radar-ping rings plus a brief "NEW · D_01" tag at a newly
  * discovered event. Purely decorative: not interactive, never steals clicks.
  */
 function DiscoveryPingImpl({ pulse }: { pulse: DiscoveryPulse }) {

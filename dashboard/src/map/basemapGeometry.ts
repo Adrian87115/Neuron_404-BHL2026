@@ -3,7 +3,8 @@
 
 import type { LatLng } from '../types';
 
-export const MAP_CENTER: LatLng = [52.2485, 21.0442];
+// Opening view, around the mission area; the map also fits itself to the first data.
+export const MAP_CENTER: LatLng = [52.2315, 21.0075];
 export const MAP_ZOOM = 15;
 
 // ---- Vistula river -------------------------------------------------------

@@ -14,11 +14,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import config as C
-from .config import Config, now_iso
+from .config import Config, now_iso, write_atomic
 from .i18n import lang, lang_name, t, type_label
 from .incidents import list_incidents
 from .llm import LLM
-from .mapgen import write_atomic
 
 log = logging.getLogger(__name__)
 

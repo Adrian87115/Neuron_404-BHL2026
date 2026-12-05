@@ -50,9 +50,9 @@
   opacity: 0.8;
 }
 
-.evt-floor {
+.evt-confidence {
   position: absolute;
-  right: -2px;
+  right: -6px;
   top: -3px;
   min-width: 18px;
   padding: 1px 4px;
@@ -154,7 +154,7 @@
   border: 1.5px dashed #9aa0a6;
 }
 
-/* ---------- Compound marker (events at the same [lat, lng]) ----------
+/* ---------- Danger stack ("N DANGERS" at the same [lat, lng]) ----------
    64×62 box; pin head centred at (32, 39); tip at (32, 59) = anchor. */
 .cmp-icon {
   background: none;

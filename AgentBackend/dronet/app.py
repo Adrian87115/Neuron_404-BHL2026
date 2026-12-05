@@ -1,4 +1,4 @@
-"""DroNet application core: wires simulator → vision → incidents → map/report, plus queries for the agent."""
+"""DroNet core: simulator → vision → incidents → bridge/dashboard + report, plus queries for the agent."""
 
 from __future__ import annotations
 
@@ -18,14 +18,14 @@ from .geo import haversine_m
 from .i18n import set_language, t, type_label
 from .incidents import Change, apply_result, list_incidents
 from .llm import make_llm
-from .mapgen import generate_map
+from .missionfeed import MissionFeed, describe_vision
+from .operator_actions import OperatorLink
 from .report import generate_report
+from .services import Services, is_up
 from .sim import DIRECTIONS, Focus, PhotoEvent, Simulator
 from .vision import VisionResult, VisionWorker
 
 log = logging.getLogger(__name__)
-
-MAP_REFRESH_S = 5   # refresh drone positions on the map even when no incident changes
 
 
 class DroNet:
@@ -33,9 +33,13 @@ class DroNet:
         self.cfg = cfg
         set_language(cfg.language)
         self.llm = make_llm(cfg)
-        self._map_task: asyncio.Task | None = None
+        self.services = Services(cfg)
+        self.feed = MissionFeed(self)                 # publishes to the bridge → dashboard
+        self.operator = OperatorLink(self)            # waypoints / patrol areas set on the dashboard map
+        self._services_started = False
         self._alert_listeners: list = []          # async callables(incident: dict); survive /reset
         self._background: set[asyncio.Task] = set()
+        self._wipe_bridge = reset                     # --reset: also clear the bridge history we start
         if reset:
             _wipe_output()
         self._build()
@@ -49,43 +53,57 @@ class DroNet:
         self._requeue_unanalysed()
 
     async def start(self) -> None:
+        if not self._services_started:
+            self._services_started = True
+            await self.services.start(wipe_bridge=self._wipe_bridge)
         self.refresh_outputs()
         await self.sim.start()
         self.vision.start()
-        self._map_task = asyncio.create_task(self._map_loop(), name="map-refresh")
-        log.info("DroNet started (mock_llm=%s, models: text=%s vision=%s)", self.cfg.mock_llm,
-                 self.cfg.text_model, self.cfg.vision_model)
+        self.feed.start()
+        self.operator.start()
+        log.info("DroNet started (mock_llm=%s, models: text=%s vision=%s, bridge=%s, dashboard=%s)",
+                 self.cfg.mock_llm, self.cfg.text_model, self.cfg.vision_model, self.cfg.bridge_url,
+                 self.cfg.dashboard_url)
 
     async def stop(self) -> None:
-        if self._map_task:
-            self._map_task.cancel()
+        # The IDE may kill the agent soon after the chat closes: stop the services first (they also die with
+        # the agent on Linux, see services.py), and don't wait long for a photo analysis in progress.
+        await self.operator.stop()
+        await self.feed.stop()
         await self.sim.stop()
-        await self.vision.stop()
+        await self.services.stop()
+        try:
+            await asyncio.wait_for(self.vision.stop(), timeout=2)
+        except asyncio.TimeoutError:
+            log.warning("Vision worker did not stop within 2 s")
         self.refresh_outputs()
         log.info("DroNet stopped")
 
     async def reset(self) -> None:
-        """Wipe everything (database, photos, map, report, plan) and restart the simulation from scratch."""
+        """Wipe everything (database, photos, report, plan, bridge history) and restart the simulation."""
         log.warning("RESET requested: wiping %s and restarting the simulation", C.OUTPUT_DIR)
-        if self._map_task:
-            self._map_task.cancel()
-            await asyncio.gather(self._map_task, return_exceptions=True)
+        await self.operator.stop()
+        await self.feed.stop()
         await self.sim.stop()
         await self.vision.stop()
         self.conn.close()
         _wipe_output()
+        await self.services.reset_bridge()
+        self.feed.activity.clear()
         self._build()
         await self.start()
+        self.feed.note(t("feed.reset"))
 
-    def open_map(self) -> bool:
-        """Open output/map.html in the default browser. Returns False if that failed."""
-        if not C.MAP_PATH.exists():
-            self.refresh_outputs()
-        return open_in_browser(C.MAP_PATH)
+    async def open_dashboard(self) -> bool:
+        """Open the dashboard in the default browser (starting it first if needed)."""
+        if not await asyncio.to_thread(is_up, self.services.dashboard_url):
+            await self.services.start_dashboard()
+        return open_in_browser(self.services.dashboard_url)
 
     # ------------------------------------------------------------------ pipeline
     async def _on_vision_result(self, photo: dict, res: VisionResult) -> None:
         change = apply_result(self.conn, self.cfg, photo, res)
+        self.feed.note(describe_vision(photo, res, change), confidence=res.confidence)
         if change is None:
             return
         self.refresh_outputs()
@@ -119,6 +137,8 @@ class DroNet:
         inc["alert"] = kind
         log.warning("ALERT (%s) incident #%d %s sev=%d people=%d", kind, inc["id"], inc["type"], inc["severity"],
                     inc["visible_people"])
+        self.feed.note(t("feed.alert", kind=t(f"alert.{kind}"), id=inc["id"], type=inc["type_label"],
+                         sev=inc["severity"]))
         if self.cfg.desktop_notifications:
             desktop_notify(
                 t("alert.desktop_title", kind=t(f"alert.{kind}"), id=inc["id"], type=inc["type_label"]),
@@ -130,20 +150,12 @@ class DroNet:
             task.add_done_callback(self._background.discard)
 
     def refresh_outputs(self) -> None:
+        """Rewrite report.md and push the new state to the dashboard right away."""
         try:
-            generate_map(self.conn, self.cfg, self.focus_areas())
             generate_report(self.conn, self.cfg)
         except Exception:
-            log.exception("Generating map/report failed")
-
-    async def _map_loop(self) -> None:
-        while True:
-            await asyncio.sleep(MAP_REFRESH_S)
-            if not self.sim.paused:
-                try:
-                    generate_map(self.conn, self.cfg, self.focus_areas())
-                except Exception:
-                    log.exception("Map refresh failed")
+            log.exception("Generating the report failed")
+        self.feed.changed()
 
     def _requeue_unanalysed(self) -> None:
         """Photos received before a restart but never analysed go back on the queue."""
@@ -162,7 +174,7 @@ class DroNet:
             analysing_photo=self.vision.busy.photo_id if self.vision.busy else None,
             photos_received=photos["n"], photos_analysed=photos["done"],
             incidents=counts["n"], incidents_needing_review=counts["review"],
-            map=C.MAP_PATH.as_uri(), report=C.REPORT_PATH.as_uri(),
+            dashboard=self.services.dashboard_url, report=C.REPORT_PATH.as_uri(),
         )
         return s
 
@@ -199,21 +211,41 @@ class DroNet:
         else:
             raise ValueError(t("msg.usage_focus", dirs=", ".join(DIRECTIONS)))
         ids = self.sim.set_focus(drone_ids, focus)
-        self.refresh_outputs()
-        return t("msg.focus", drones=", ".join(ids), target=focus_label(focus.label), box=box_text(focus))
+        msg = t("msg.focus", drones=", ".join(ids), target=focus_label(focus.label), box=box_text(focus))
+        self.feed.note(msg)
+        return msg
 
     def clear_focus(self, drone_ids: list[str] | None) -> str:
         ids = self.sim.set_focus(drone_ids, None)
-        self.refresh_outputs()
-        return t("msg.patrol", drones=", ".join(ids))
+        msg = t("msg.patrol", drones=", ".join(ids))
+        self.feed.note(msg)
+        return msg
+
+    def focus_box(self, drone_ids: list[str] | None, lat_min: float, lat_max: float, lon_min: float,
+                  lon_max: float, label: str | None = None) -> str:
+        """Patrol a box drawn on the dashboard map (clipped to the drone area)."""
+        focus = self.sim.box_focus(lat_min, lat_max, lon_min, lon_max, label or "operator")
+        ids = self.sim.set_focus(drone_ids, focus)
+        msg = t("msg.focus", drones=", ".join(ids), target=focus_label(focus.label), box=box_text(focus))
+        self.feed.note(msg)
+        return msg
+
+    def set_waypoint(self, drone_ids: list[str] | None, lat: float, lon: float) -> str:
+        ids = self.sim.set_waypoint(drone_ids, lat, lon)
+        msg = t("msg.waypoint", drones=", ".join(ids), lat=lat, lon=lon)
+        self.feed.changed()
+        return msg
+
+    def clear_waypoint(self, drone_ids: list[str] | None) -> str:
+        ids = self.sim.clear_waypoint(drone_ids)
+        self.feed.changed()
+        return t("msg.waypoint_cleared", drones=", ".join(ids)) if ids else t("msg.no_waypoint")
 
     def recall_drones(self, drone_ids: list[str] | None) -> str:
         ids = self.sim.recall(drone_ids)
-        return t("msg.recalled", drones=", ".join(ids)) if ids else t("msg.none_flying")
-
-    def focus_areas(self) -> list[dict]:
-        return [{"drone": d.id, "label": focus_label(d.focus.label), **d.focus.as_dict()}
-                for d in self.sim.drones if d.focus]
+        msg = t("msg.recalled", drones=", ".join(ids)) if ids else t("msg.none_flying")
+        self.feed.note(msg)
+        return msg
 
     def incidents(self, min_severity: int = 0, limit: int | None = None) -> list[dict]:
         keys = ("id", "type", "severity", "visible_people", "description", "confidence", "needs_review", "lat",
@@ -246,6 +278,8 @@ def focus_label(label: str) -> str:
         return t(f"dir.{label}")
     if label.startswith("#"):
         return f"{t('dir.incident')} {label}"
+    if label == "operator":
+        return t("dir.operator")
     return label
 
 
@@ -261,22 +295,23 @@ def _wipe_output() -> None:
     C.ensure_dirs()
 
 
-def open_in_browser(path: Path) -> bool:
-    """Open a local file in the default browser without touching our stdio (stdin/stdout carry ACP)."""
+def open_in_browser(target: str | Path) -> bool:
+    """Open a URL or file in the default browser without touching our stdio (stdin/stdout carry ACP)."""
+    target = str(target)
     try:
         quiet = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
         if sys.platform.startswith("linux"):
-            subprocess.Popen(["xdg-open", str(path)], start_new_session=True, **quiet)
+            subprocess.Popen(["xdg-open", target], start_new_session=True, **quiet)
         elif sys.platform == "darwin":
-            subprocess.Popen(["open", str(path)], start_new_session=True, **quiet)
+            subprocess.Popen(["open", target], start_new_session=True, **quiet)
         elif sys.platform == "win32":
-            os.startfile(str(path))  # noqa: S606
+            os.startfile(target)  # noqa: S606
         else:
-            return webbrowser.open(path.as_uri())
-        log.info("Opened %s in the browser", path)
+            return webbrowser.open(target)
+        log.info("Opened %s in the browser", target)
         return True
     except Exception:
-        log.exception("Could not open %s in the browser", path)
+        log.exception("Could not open %s in the browser", target)
         return False
 
 

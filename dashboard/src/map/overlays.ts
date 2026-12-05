@@ -1,44 +1,32 @@
 // Pure helpers that turn bridge state into map overlay geometry.
 // No React or Leaflet here, so they're cheap to unit test and reuse.
 
-import type { DisasterEvent, Drone, FloorStack, LatLng } from '../types';
+import type { DangerStack, DisasterEvent, Drone, LatLng } from '../types';
 import type { Tone } from './icons';
 
-/** Events whose coords match to this many decimals (~0.1 m) form one compound stack. */
+/** Dangers whose coords match to this many decimals (~0.1 m) form one numbered stack. */
 export const COLOCATION_DECIMALS = 6;
 /** Scan footprint used when a drone doesn't report scan_radius_m. */
 export const DEFAULT_SCAN_RADIUS_M = 150;
 /** Most breadcrumb dots on a selected drone's trail that get a permanent time label. */
 export const MAX_BREADCRUMB_LABELS = 4;
 
-// ---- Floors & stacks ------------------------------------------------------------
-
-/** Sort key for a floor: roof on top, basements below ground, unknown last. */
-export function floorRank(floor: DisasterEvent['floor_level']): number {
-  if (floor === null) return -1000;
-  if (typeof floor === 'number') return floor;
-  const s = floor.trim().toLowerCase();
-  if (/^-?\d+$/.test(s)) return Number(s);
-  if (/^(f|l)\s*(\d+)$/.test(s)) return Number(s.replace(/\D/g, ''));
-  if (/^b\s*(\d+)$/.test(s)) return -Number(s.replace(/\D/g, ''));
-  if (s.startsWith('roof')) return 500;
-  if (s === 'g' || s.startsWith('ground')) return 0;
-  if (s.startsWith('basement')) return -1;
-  return -999;
-}
+// ---- Co-located dangers ---------------------------------------------------------
 
 export function colocationKey([lat, lng]: LatLng): string {
   return `${lat.toFixed(COLOCATION_DECIMALS)},${lng.toFixed(COLOCATION_DECIMALS)}`;
 }
 
+const byId = (a: DisasterEvent, b: DisasterEvent) => a.id.localeCompare(b.id, undefined, { numeric: true });
+
 /**
- * Groups events that share exactly the same [lat, lng] (e.g. floors of one
- * building). Returns singletons and stacks separately; stacks list the
- * highest floor first.
+ * Groups dangers that share exactly the same [lat, lng] into numbered stacks
+ * ("2 DANGERS"). Returns singletons and stacks separately; members are sorted
+ * by danger ID.
  */
-export function groupFloorStacks(events: DisasterEvent[]): { singles: DisasterEvent[]; stacks: FloorStack[] } {
+export function groupColocated(events: DisasterEvent[]): { singles: DisasterEvent[]; stacks: DangerStack[] } {
   const groups = new Map<string, DisasterEvent[]>();
-  for (const ev of [...events].sort((a, b) => a.id.localeCompare(b.id))) {
+  for (const ev of [...events].sort(byId)) {
     const key = colocationKey(ev.coords);
     const list = groups.get(key);
     if (list) list.push(ev);
@@ -46,32 +34,20 @@ export function groupFloorStacks(events: DisasterEvent[]): { singles: DisasterEv
   }
 
   const singles: DisasterEvent[] = [];
-  const stacks: FloorStack[] = [];
+  const stacks: DangerStack[] = [];
   for (const members of groups.values()) {
-    if (members.length === 1) {
-      singles.push(members[0]);
-      continue;
-    }
-    stacks.push({
-      id: members.map((e) => e.id).join('|'),
-      coords: members[0].coords,
-      events: sortByFloor(members),
-    });
+    if (members.length === 1) singles.push(members[0]);
+    else stacks.push({ id: members.map((e) => e.id).join('|'), coords: members[0].coords, events: members });
   }
   return { singles, stacks };
 }
 
-/** Highest floor first; ties keep ID order. */
-export function sortByFloor(events: DisasterEvent[]): DisasterEvent[] {
-  return [...events].sort((a, b) => floorRank(b.floor_level) - floorRank(a.floor_level) || a.id.localeCompare(b.id));
-}
-
-/** All events at exactly the same point as `eventId`, including itself, highest floor first. */
+/** All dangers at exactly the same point as `eventId`, including itself, sorted by ID. */
 export function colocatedEvents(eventId: string, events: DisasterEvent[]): DisasterEvent[] {
   const self = events.find((e) => e.id === eventId);
   if (!self) return [];
   const key = colocationKey(self.coords);
-  return sortByFloor(events.filter((e) => colocationKey(e.coords) === key));
+  return events.filter((e) => colocationKey(e.coords) === key).sort(byId);
 }
 
 // ---- Corroboration ----------------------------------------------------------------
@@ -153,7 +129,24 @@ export function breadcrumbLabelIndices(count: number, max = MAX_BREADCRUMB_LABEL
   return new Set(Array.from({ length: max }, (_, i) => Math.round(i * step)));
 }
 
-/** "T+44s", matching the TopBar SIM TIME format. */
-export function formatSimSeconds(t: number | undefined): string | null {
-  return t === undefined ? null : `T+${Math.max(0, Math.round(t))}s`;
+/** Values at or above this are Unix seconds (wall-clock sim time), below it seconds since start. */
+const UNIX_SECONDS_FROM = 1e9;
+
+/** "18:17:42" (UTC) for ISO / Unix sim times, else "T+44s" for seconds since start. */
+export function formatSimSeconds(t: number | undefined, label?: string | null): string | null {
+  const fromLabel = label ? Date.parse(label) / 1000 : NaN;
+  const value = Number.isFinite(fromLabel) ? fromLabel : t;
+  if (value === undefined) return null;
+  if (value >= UNIX_SECONDS_FROM) return new Date(value * 1000).toISOString().slice(11, 19);
+  return `T+${Math.max(0, Math.round(value))}s`;
+}
+
+/** "5 Dec 18:17:42 UTC" for an ISO string; the raw text if it does not parse. */
+export function formatTimestamp(iso: string | null): string | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return iso;
+  const d = new Date(ms);
+  const month = d.toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' });
+  return `${d.getUTCDate()} ${month} ${d.toISOString().slice(11, 19)} UTC`;
 }

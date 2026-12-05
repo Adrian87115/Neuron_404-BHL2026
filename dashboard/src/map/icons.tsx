@@ -3,39 +3,23 @@ import { createRoot } from 'react-dom/client';
 import {
   Ambulance,
   Biohazard,
-  Building2,
   Drone as DroneIcon,
   Flame,
   HardHat,
-  HeartPulse,
   Layers,
-  Radiation,
   TriangleAlert,
   Truck,
-  Waves,
-  Zap,
   type LucideIcon,
 } from 'lucide-react';
+import { DANGER_TYPES } from '../danger';
 
-/** Icon for an event's hazard_type (substring match, case-insensitive). */
-export function hazardIcon(hazardType: string): LucideIcon {
-  const h = hazardType.toLowerCase();
-  if (/(fire|smoke|burn)/.test(h)) return Flame;
-  if (/(collapse|structur|building|debris)/.test(h)) return Building2;
-  if (/(flood|water)/.test(h)) return Waves;
-  if (/(chem|hazmat|toxic|bio)/.test(h)) return Biohazard;
-  if (/(radiat|nuclear)/.test(h)) return Radiation;
-  if (/(gas|explos|electric|power)/.test(h)) return Zap;
-  if (/(medic|casualt|injur|trapped|victim)/.test(h)) return HeartPulse;
-  return TriangleAlert;
-}
-
-/** Field unit type → icon. */
+/** Field unit type (or role) → icon. */
 export function unitIcon(unitType: string): LucideIcon {
   const t = unitType.toUpperCase();
   if (t.startsWith('MED') || t.startsWith('EMS')) return Ambulance;
   if (t.startsWith('FIRE')) return Flame;
-  if (t.startsWith('USAR') || t.startsWith('ENG')) return HardHat;
+  if (t.startsWith('HAZ')) return Biohazard;
+  if (t.startsWith('USAR') || t.startsWith('ENG') || t.startsWith('RESCUE')) return HardHat;
   return Truck;
 }
 
@@ -69,6 +53,8 @@ export function droneStatusTone(status: string): Tone {
 
 export function datasetTone(status: string): Tone {
   const s = status.toLowerCase();
+  // "INDEXED_OFFLINE" is the healthy state here: the whole system runs offline.
+  if (/(indexed|ready|loaded)/.test(s) && !/(error|fail|corrupt)/.test(s)) return 'green';
   if (/(error|missing|fail|corrupt|offline)/.test(s)) return 'red';
   if (/(index|load|sync|pending|stale|partial)/.test(s)) return 'amber';
   if (/(ready|loaded|ok|online|active|available|indexed)/.test(s)) return 'green';
@@ -93,18 +79,7 @@ export function batteryTone(pct: number): Tone {
 export { DroneIcon, Layers as LayersIcon };
 
 /** Icons used inside Leaflet divIcons (which need plain HTML strings). */
-const MARKER_ICONS: LucideIcon[] = [
-  Flame,
-  Building2,
-  Waves,
-  Biohazard,
-  Radiation,
-  Zap,
-  HeartPulse,
-  TriangleAlert,
-  DroneIcon,
-  Layers,
-];
+const MARKER_ICONS: LucideIcon[] = [...DANGER_TYPES.map((t) => t.icon), TriangleAlert, DroneIcon, Layers];
 const MARKER_ICON_SIZE = 17;
 const MARKER_STROKE = 2.25;
 

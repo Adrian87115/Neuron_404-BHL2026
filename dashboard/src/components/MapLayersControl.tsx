@@ -4,10 +4,11 @@ import type { MapLayers } from '../types';
 import './MapLayersControl.css';
 
 export const DEFAULT_LAYERS: MapLayers = {
+  headings: true,
   trails: true,
   swarmLinks: true,
   scanRadius: true,
-  floorStacks: true,
+  stacks: true,
 };
 
 const STORAGE_KEY = 'tactical-dashboard.layers';
@@ -33,20 +34,21 @@ export function useMapLayers(): [MapLayers, (next: MapLayers) => void] {
 }
 
 const TOGGLES: { key: keyof MapLayers; label: string; swatch: string }[] = [
+  { key: 'headings', label: 'Drone destinations & patrol areas', swatch: 'heading' },
   { key: 'trails', label: 'Recon trail (selected drone)', swatch: 'trail' },
   { key: 'swarmLinks', label: 'Swarm tasking links', swatch: 'link' },
   { key: 'scanRadius', label: 'Drone scan radius (~150 m)', swatch: 'scan' },
-  { key: 'floorStacks', label: 'Group co-located events', swatch: 'stack' },
+  { key: 'stacks', label: 'Group dangers at one spot', swatch: 'stack' },
 ];
 
 const LEGEND: { swatch: string; label: string }[] = [
   { swatch: 'unverified', label: 'Unverified report (dashed ring)' },
-  { swatch: 'scanning', label: 'Drone scanning (arc = scan progress)' },
+  { swatch: 'scanning', label: 'Corroborating (arc = confidence, confirmed at 75%)' },
   { swatch: 'fresh', label: 'Freshness (inner ring drains with age)' },
-  { swatch: 'stale', label: 'Stale hazard (< 15% fresh)' },
-  { swatch: 'compound', label: 'Several events at one spot (N EVENTS)' },
+  { swatch: 'stale', label: 'Stale danger (< 15% fresh)' },
+  { swatch: 'compound', label: 'Several dangers at one spot (N DANGERS)' },
   { swatch: 'ripple', label: 'New discovery ping (NEW · D-01)' },
-  { swatch: 'swarm', label: 'Drones that found the event' },
+  { swatch: 'swarm', label: 'Drones that found the danger' },
   { swatch: 'offline', label: 'Recon trail with timestamped breadcrumbs' },
   { swatch: 'lkp', label: 'Drone link lost: last known position' },
 ];

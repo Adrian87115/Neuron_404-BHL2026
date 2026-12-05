@@ -1,37 +1,108 @@
-import { CheckCircle2, Circle, ImageOff, Layers, MapPin, ShieldAlert, Clock, Radar } from 'lucide-react';
+import { useState } from 'react';
+import { BookOpen, ChevronLeft, ChevronRight, Clock, ImageOff, Layers, MapPin, ShieldAlert, Sparkles } from 'lucide-react';
 import type { DisasterEvent, Drone } from '../../types';
-import { DroneIcon, TONE_COLOR, corroborationTone, hazardIcon } from '../../map/icons';
-import { freshnessTone, isStale } from '../../map/overlays';
-import { formatFloorShort } from '../EventMarker';
-import { Badge, Metric, ProgressBar, Section, formatCoords, formatLabel } from '../ui';
+import { DroneIcon, TONE_COLOR, corroborationTone, type Tone } from '../../map/icons';
+import { dangerInfo } from '../../danger';
+import { freshnessTone, formatTimestamp, isStale } from '../../map/overlays';
+import { phaseLabel } from '../EventMarker';
+import { Badge, Metric, ProgressBar, Section, formatCoords } from '../ui';
 
-export function formatFloor(floor: DisasterEvent['floor_level']): string {
-  if (floor === null || floor === '') return 'Unknown floor';
-  if (typeof floor === 'number') {
-    if (floor === 0) return 'Ground floor';
-    return floor < 0 ? `Basement ${Math.abs(floor)}` : `Floor ${floor}`;
-  }
-  return /^\d+$/.test(floor) ? `Floor ${floor}` : floor;
+function confidenceTone(pct: number): Tone {
+  return pct >= 75 ? 'green' : pct >= 45 ? 'amber' : 'red';
 }
 
 /**
- * Framed placeholder for the annotated disaster photo. Task 4 replaces this
- * component with the bounding-box canvas; its props already carry what it needs.
+ * Drone photos of a danger: a large frame with previous / next, a "1 / 2 Photos"
+ * counter, confidence and capture-time overlays, and a thumbnail strip.
+ * Photos come from the bridge's /photos folder, so this works offline.
+ * Render it with `key={event.id}` so switching dangers starts at the first photo.
  */
-export function EventPhotoPlaceholder({ event }: { event: DisasterEvent }) {
+export function PhotoGallery({ event }: { event: DisasterEvent }) {
+  const { photos } = event;
+  const [index, setIndex] = useState(0);
+  const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
+
+  // Fewer photos than before (e.g. a re-sent payload): stay in range.
+  const current = Math.min(index, Math.max(0, photos.length - 1));
+  const url = photos[current];
+  const many = photos.length > 1;
+  const pending = event.photo_count - photos.length;
+  const detected = formatTimestamp(event.detected_at);
+  const confidence = Math.round(event.confidence_pct);
+
+  const go = (step: number) => setIndex((current + step + photos.length) % photos.length);
+  const markFailed = (u: string) => setFailed((prev) => new Set(prev).add(u));
+
   return (
-    <figure className="photo-frame" data-photo-url={event.photo_url ?? undefined}>
-      <div className="photo-placeholder">
-        <ImageOff size={28} aria-hidden />
-        <span className="photo-title">Annotated photo</span>
-        <span className="photo-note">
-          Placeholder in mock mode
-          {event.annotations.length > 0 && ` · ${event.annotations.length} annotation${event.annotations.length === 1 ? '' : 's'}`}
+    <figure className="gallery" aria-label={`Photos of ${event.id}`}>
+      <div
+        className="gallery-stage"
+        tabIndex={many ? 0 : undefined}
+        onKeyDown={(e) => {
+          if (!many) return;
+          if (e.key === 'ArrowLeft') go(-1);
+          if (e.key === 'ArrowRight') go(1);
+        }}
+      >
+        {url && !failed.has(url) ? (
+          <img key={url} className="gallery-image" src={url} alt={`${event.title}, photo ${current + 1}`} onError={() => markFailed(url)} />
+        ) : (
+          <div className="gallery-empty">
+            <ImageOff size={28} aria-hidden />
+            <span className="gallery-empty-title">{url ? 'Photo not available' : 'No photos yet'}</span>
+            <span className="gallery-empty-note">
+              {url ? 'The bridge could not serve this file.' : 'The drone has not uploaded a capture.'}
+            </span>
+          </div>
+        )}
+
+        <span className={`gallery-badge is-confidence tone-${confidenceTone(confidence)}`} title="Detection confidence">
+          {confidence}% confidence
         </span>
+        <span className="gallery-badge is-count">
+          {photos.length === 0 ? 0 : current + 1} / {photos.length} Photos
+        </span>
+        {detected && (
+          <span className="gallery-badge is-time" title={event.detected_at ?? undefined}>
+            <Clock size={11} aria-hidden /> {detected}
+          </span>
+        )}
+
+        {many && (
+          <>
+            <button type="button" className="gallery-nav is-prev" aria-label="Previous photo" onClick={() => go(-1)}>
+              <ChevronLeft size={18} />
+            </button>
+            <button type="button" className="gallery-nav is-next" aria-label="Next photo" onClick={() => go(1)}>
+              <ChevronRight size={18} />
+            </button>
+          </>
+        )}
       </div>
-      <figcaption className="photo-caption" title={event.photo_url ?? ''}>
-        {event.photo_url ?? 'No photo_url provided'}
-      </figcaption>
+
+      {many && (
+        <div className="gallery-thumbs" role="tablist" aria-label="Choose a photo">
+          {photos.map((u, i) => (
+            <button
+              key={u}
+              type="button"
+              role="tab"
+              aria-selected={i === current}
+              className={`gallery-thumb${i === current ? ' is-current' : ''}`}
+              onClick={() => setIndex(i)}
+              title={`Photo ${i + 1}`}
+            >
+              {failed.has(u) ? <ImageOff size={14} aria-hidden /> : <img src={u} alt="" onError={() => markFailed(u)} />}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {pending > 0 && (
+        <figcaption className="gallery-caption">
+          {pending} more capture{pending === 1 ? '' : 's'} reported, not uploaded yet
+        </figcaption>
+      )}
     </figure>
   );
 }
@@ -43,16 +114,16 @@ function ConflictBanner({ flag }: { flag: DisasterEvent['conflict_flag'] }) {
       <ShieldAlert size={18} aria-hidden />
       <div>
         <strong>Conflicting reports</strong>
-        <span>{typeof flag === 'string' ? flag : 'Sources disagree on this event. Review before acting.'}</span>
+        <span>{typeof flag === 'string' ? flag : 'Sources disagree on this danger. Review before acting.'}</span>
       </div>
     </div>
   );
 }
 
 export interface EventRelated {
-  /** Every event at this exact location, this one included, highest floor first. */
+  /** Every danger at this exact location, this one included, sorted by ID. */
   colocated: DisasterEvent[];
-  /** Drones that found this event (Drone, or a bare ID when the drone is not in state). */
+  /** Drones that found this danger (Drone, or a bare ID when the drone is not in state). */
   foundBy: (Drone | string)[];
 }
 
@@ -63,37 +134,42 @@ export interface EventDetailsProps {
   onOpenDrone?: (id: string) => void;
 }
 
-/**
- * Floor/event switcher shown at the very top of the drawer when the selected
- * event shares its exact [lat, lng] with others (a compound map marker).
- * `colocated` includes the event itself, highest floor first.
- */
-function FloorSwitcher({ event, colocated, onOpenEvent }: { event: DisasterEvent; colocated: DisasterEvent[]; onOpenEvent?: (id: string) => void }) {
+/** Tabs at the top of the drawer when several dangers share this exact [lat, lng]. */
+function StackTabs({
+  event,
+  colocated,
+  onOpenEvent,
+}: {
+  event: DisasterEvent;
+  colocated: DisasterEvent[];
+  onOpenEvent?: (id: string) => void;
+}) {
   if (colocated.length < 2) return null;
   return (
-    <nav className="floor-switcher" aria-label="Events at this location">
-      <span className="floor-switcher-head">
-        <Layers size={13} aria-hidden /> {colocated.length} events at this location
+    <nav className="stack-tabs" aria-label="Dangers at this location">
+      <span className="stack-tabs-head">
+        <Layers size={13} aria-hidden /> {colocated.length} dangers at this location
       </span>
-      <div className="floor-switcher-options">
+      <div className="stack-tabs-list" role="tablist">
         {colocated.map((e) => {
           const current = e.id === event.id;
+          const Icon = dangerInfo(e.danger_type).icon;
           return (
             <button
               key={e.id}
               type="button"
-              className={`floor-option${current ? ' is-current' : ''}`}
-              data-event-id={e.id}
-              aria-pressed={current}
+              role="tab"
+              className={`stack-tab${current ? ' is-current' : ''}`}
+              aria-selected={current}
               disabled={!onOpenEvent}
               onClick={() => !current && onOpenEvent?.(e.id)}
-              title={`${formatFloor(e.floor_level)} · ${e.title} · ${e.id}`}
+              title={`${e.id} · ${e.title}`}
             >
-              <span className="floor-tag" style={{ background: TONE_COLOR[corroborationTone(e.corroboration_state)] }}>
-                {e.floor_level === null || e.floor_level === '' ? '?' : formatFloorShort(e.floor_level)}
+              <span className="stack-tab-icon" style={{ background: TONE_COLOR[corroborationTone(e.corroboration_state)] }}>
+                <Icon size={12} color="#fff" aria-hidden />
               </span>
-              <span className="floor-title">{e.title}</span>
-              <span className={`floor-fresh tone-${freshnessTone(e.freshness_pct)}`}>{Math.round(e.freshness_pct)}%</span>
+              <span className="stack-tab-id">{e.id}</span>
+              <span className="stack-tab-title">{e.title}</span>
             </button>
           );
         })}
@@ -102,11 +178,11 @@ function FloorSwitcher({ event, colocated, onOpenEvent }: { event: DisasterEvent
   );
 }
 
-function SwarmDiscovery({ foundBy, onOpenDrone }: { foundBy: (Drone | string)[]; onOpenDrone?: (id: string) => void }) {
+function CorroboratingDrones({ foundBy, onOpenDrone }: { foundBy: (Drone | string)[]; onOpenDrone?: (id: string) => void }) {
   return (
-    <Section title="Swarm discovery" aside={<span className="section-count">{foundBy.length}</span>}>
+    <Section title="Corroborating drones" aside={<span className="section-count">{foundBy.length}</span>}>
       {foundBy.length === 0 ? (
-        <p className="empty-note">No drone has reported this event yet.</p>
+        <p className="empty-note">No drone has reported this danger yet.</p>
       ) : (
         <div className="chip-row">
           {foundBy.map((d) => {
@@ -119,10 +195,11 @@ function SwarmDiscovery({ foundBy, onOpenDrone }: { foundBy: (Drone | string)[];
                 className="drone-chip"
                 disabled={typeof d === 'string' || !onOpenDrone}
                 onClick={() => onOpenDrone?.(id)}
-                title={id}
+                title={typeof d === 'string' ? `${id} (not in the current drone list)` : `${name} · ${id}`}
               >
                 <DroneIcon size={13} aria-hidden />
-                {name}
+                {id}
+                {name !== id && <span className="drone-chip-name">{name}</span>}
               </button>
             );
           })}
@@ -133,13 +210,13 @@ function SwarmDiscovery({ foundBy, onOpenDrone }: { foundBy: (Drone | string)[];
 }
 
 export function EventDetails({ event, related, onOpenEvent, onOpenDrone }: EventDetailsProps) {
-  const Icon = hazardIcon(event.hazard_type);
+  const info = dangerInfo(event.danger_type);
+  const Icon = info.icon;
   const tone = corroborationTone(event.corroboration_state);
-  const done = event.steps.filter((s) => s.done).length;
 
   return (
     <div className="drawer-body">
-      {related && <FloorSwitcher event={event} colocated={related.colocated} onOpenEvent={onOpenEvent} />}
+      {related && <StackTabs event={event} colocated={related.colocated} onOpenEvent={onOpenEvent} />}
 
       <div className="drawer-hero">
         <span className="hero-icon" style={{ background: TONE_COLOR[tone] }}>
@@ -152,20 +229,24 @@ export function EventDetails({ event, related, onOpenEvent, onOpenDrone }: Event
       </div>
 
       <div className="chip-row">
-        <Badge tone="red">{formatLabel(event.hazard_type)}</Badge>
+        <span className="danger-chip" style={{ color: info.color, borderColor: info.color }}>
+          <Icon size={13} aria-hidden /> {info.label}
+          {event.danger_type_inferred && (
+            <span title="The bridge inferred the type from the description">
+              <Sparkles size={11} aria-label="inferred" />
+            </span>
+          )}
+        </span>
         <Badge tone={tone} title="Corroboration state">
-          {formatLabel(event.corroboration_state)}
-        </Badge>
-        <Badge tone="gray">
-          <Layers size={12} aria-hidden /> {formatFloor(event.floor_level)}
+          {phaseLabel(event)}
         </Badge>
       </div>
 
       <ConflictBanner flag={event.conflict_flag} />
 
       <div className="metric-grid">
-        <Metric label="Scan progress" value={`${Math.round(event.scan_progress)}%`}>
-          <ProgressBar value={event.scan_progress} tone="blue" label="Scan progress" />
+        <Metric label="Confidence" value={`${Math.round(event.confidence_pct)}%`}>
+          <ProgressBar value={event.confidence_pct} tone={confidenceTone(event.confidence_pct)} label="Confidence" />
         </Metric>
         <Metric
           label={isStale(event.freshness_pct) ? 'Freshness · stale' : 'Freshness'}
@@ -175,41 +256,25 @@ export function EventDetails({ event, related, onOpenEvent, onOpenDrone }: Event
         </Metric>
       </div>
 
-      <EventPhotoPlaceholder event={event} />
+      <PhotoGallery key={event.id} event={event} />
 
-      {related && <SwarmDiscovery foundBy={related.foundBy} onOpenDrone={onOpenDrone} />}
-
-      {event.discipline_tags.length > 0 && (
-        <Section title="Disciplines">
-          <div className="chip-row">
-            {event.discipline_tags.map((t) => (
-              <span key={t} className="tag-chip">
-                {formatLabel(t)}
-              </span>
-            ))}
-          </div>
-        </Section>
-      )}
+      {related && <CorroboratingDrones foundBy={related.foundBy} onOpenDrone={onOpenDrone} />}
 
       <Section
-        title="Steps"
-        aside={event.steps.length > 0 && <span className="section-count">{done}/{event.steps.length}</span>}
+        title="Instructions"
+        aside={event.instructions.length > 0 && <span className="section-count">{event.instructions.length}</span>}
       >
-        {event.steps.length === 0 ? (
-          <p className="empty-note">No steps yet.</p>
+        {event.instructions.length === 0 ? (
+          <p className="empty-note">No instructions yet.</p>
         ) : (
-          <ul className="checklist">
-            {event.steps.map((s, i) => (
-              <li key={s.id ?? i} className={s.done ? 'is-done' : ''}>
-                {s.done ? (
-                  <CheckCircle2 size={18} className="check-icon is-done" aria-label="Done" />
-                ) : (
-                  <Circle size={18} className="check-icon" aria-label="Pending" />
-                )}
-                <span>{s.text}</span>
+          <ol className="instruction-list">
+            {event.instructions.map((text, i) => (
+              <li key={i}>
+                <span className="instruction-index">{i + 1}</span>
+                <span>{text}</span>
               </li>
             ))}
-          </ul>
+          </ol>
         )}
       </Section>
 
@@ -217,14 +282,21 @@ export function EventDetails({ event, related, onOpenEvent, onOpenDrone }: Event
         {event.citations.length === 0 ? (
           <p className="empty-note">No citations.</p>
         ) : (
-          <div className="chip-row">
+          <ul className="citation-list">
             {event.citations.map((c, i) => (
-              <span key={c.id ?? i} className="citation-chip" title={c.source ?? c.label}>
-                <span className="citation-index">{i + 1}</span>
-                {c.label}
-              </span>
+              <li key={`${c.ref_id}-${i}`} className="citation-row">
+                <span className="citation-index">{c.ref_id}</span>
+                <span className="citation-text">
+                  {c.dataset && (
+                    <span className="citation-dataset">
+                      <BookOpen size={12} aria-hidden /> {c.dataset}
+                    </span>
+                  )}
+                  <span className="citation-section">{c.section || '—'}</span>
+                </span>
+              </li>
             ))}
-          </div>
+          </ul>
         )}
       </Section>
 
@@ -232,12 +304,11 @@ export function EventDetails({ event, related, onOpenEvent, onOpenDrone }: Event
         <span>
           <MapPin size={14} aria-hidden /> {formatCoords(event.coords)}
         </span>
-        <span>
-          <Radar size={14} aria-hidden /> {event.annotations.length} detections
-        </span>
-        <span>
-          <Clock size={14} aria-hidden /> {Math.round(event.freshness_pct)}% fresh
-        </span>
+        {event.detected_at && (
+          <span title={event.detected_at}>
+            <Clock size={14} aria-hidden /> Detected {formatTimestamp(event.detected_at)}
+          </span>
+        )}
       </div>
     </div>
   );

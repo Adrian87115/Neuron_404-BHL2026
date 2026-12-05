@@ -23,8 +23,12 @@ class Change:
 
 
 def apply_result(conn: sqlite3.Connection, cfg: Config, photo: dict, res: VisionResult) -> Change | None:
-    """Store the result as an incident. Returns what changed, or None for "none" results."""
-    if res.incident_type == "none":
+    """Store the result as an incident. Returns what changed, or None when there is nothing to report.
+
+    "none" and severity 0 ("nothing", per the vision prompt) create no incident; "unknown" (failed or unclear
+    analysis) does, marked for review.
+    """
+    if res.incident_type == "none" or (res.severity == 0 and res.incident_type != "unknown"):
         return None
 
     nearest, best = None, cfg.merge_radius_m

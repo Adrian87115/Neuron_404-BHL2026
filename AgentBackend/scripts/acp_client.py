@@ -49,6 +49,7 @@ async def main() -> None:
     p.add_argument("--mock", action="store_true")
     p.add_argument("--reset", action="store_true")
     p.add_argument("--wait", type=float, default=0, help="seconds to let the drones fly before prompting")
+    p.add_argument("--hold", type=float, default=0, help="seconds to keep the session open after the last prompt")
     a = p.parse_args()
 
     args = [str(ROOT / "run_dronet.py")] + (["--mock"] if a.mock else []) + (["--reset"] if a.reset else [])
@@ -64,6 +65,7 @@ async def main() -> None:
             print(f"\n>>> {text}")
             resp = await conn.prompt(session_id=session.session_id, prompt=[TextContentBlock(text=text)])
             print(f"\n<<< stop_reason={resp.stop_reason}")
+        await asyncio.sleep(a.hold)
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ import argparse
 import asyncio
 import logging
 import os
+import signal
 import sys
 
 import acp
@@ -51,8 +52,12 @@ async def run(args: argparse.Namespace) -> None:
     if args.mock:
         cfg = cfg.model_copy(update={"mock_llm": True})
     app = DroNet(cfg, reset=args.reset)
-    await app.start()
+    # The IDE stops the agent with SIGTERM: cancel cleanly so the bridge/dashboard we started are stopped too.
+    main_task = asyncio.current_task()
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        asyncio.get_running_loop().add_signal_handler(sig, main_task.cancel)
     try:
+        await app.start()
         if args.headless is not None:
             log.info("Headless mode for %s s", args.headless or "∞")
             await asyncio.sleep(args.headless or float("inf"))
@@ -71,7 +76,7 @@ def main() -> None:
     setup_logging()
     try:
         asyncio.run(run(args))
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, asyncio.CancelledError):
         pass
     except Exception:
         log.exception("DroNet crashed")

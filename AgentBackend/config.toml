@@ -10,25 +10,41 @@ language = "pl"                    # operator-facing language: "pl" or "en"
 
 photos_dir = "data/photos"         # source images (may contain subfolders)
 kb_dir = "data/kb"                 # knowledge base (markdown) for action plans
-num_drones = 3
+num_drones = 5
 photo_interval_min_s = 10
 photo_interval_max_s = 20
 telemetry_interval_s = 1
-drone_speed_mps = 12
+drone_speed_mps = 40
+# The simulated area hides a few incident sites. A drone that passes within sim_detect_radius_m flies over the
+# site and photographs it; other photos show nothing (placeholder_none / files named *none*, *empty*).
+sim_incident_sites = 4
+sim_detect_radius_m = 400
+sim_revisit_s = 300
+sim_seed = 7
 
 base_lat = 52.2297
 base_lon = 21.0122
 
-background_image = "data/map/background.png"   # optional, stretched over the area box
 merge_radius_m = 50
 min_confidence = 0.6
 mock_llm = false                   # true = fake LLM/VLM for testing without a GPU
-open_map_on_session = true         # open output/map.html in the browser when an IDE session starts
-# Proactive alerts: the agent tells the operator itself (chat + desktop notification) when an incident is new
+
+# Bridge (bridge/main.py) + tactical dashboard (dashboard/). DroNet publishes its state to the bridge as a
+# "mission"; the dashboard reads it. With autostart, DroNet starts whichever of the two is not running yet.
+bridge_url = "http://127.0.0.1:8000"
+dashboard_url = "http://127.0.0.1:5173"
+bridge_dir = "../bridge"
+dashboard_dir = "../dashboard"
+autostart_services = true
+publish_interval_s = 2
+operator_actions = true            # waypoints and patrol areas set/moved on the dashboard map steer the drones
+operator_poll_s = 1
+open_dashboard_on_session = true   # open the dashboard in the browser when an IDE session starts
+# Proactive alerts: the agent tells the operator itself (one chat line, optional desktop notification) when an incident is new
 # or escalates and has severity >= alert_min_severity, or (alert_on_people) people visible and severity >= 2.
 alert_min_severity = 4
 alert_on_people = true
-desktop_notifications = true
+desktop_notifications = false      # Ubuntu notify-send pop-ups
 chat_images = "inline"             # photos in the IDE chat: "inline" (ACP image blocks), "markdown" or "both"
 
 # The drones fly inside this box (Warsaw, around the city centre).

@@ -1,16 +1,19 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import L from 'leaflet';
 import { MapContainer, ZoomControl, useMap } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
-import type { DiscoveryPulse, DisasterEvent, Drone, LatLng, Lens, MapLayers, Selection } from '../types';
+import type { DiscoveryPulse, DisasterEvent, Drone, LatLng, Lens, MapLayers, MapTool, Selection } from '../types';
 import { ProceduralTileLayer } from '../map/ProceduralTileLayer';
 import { MAP_CENTER, MAP_ZOOM } from '../map/basemapGeometry';
-import { groupFloorStacks } from '../map/overlays';
-import { eventOpacity } from '../lens';
+import { groupColocated } from '../map/overlays';
+import { eventOpacity, isDangerLens } from '../lens';
 import { EventMarker } from './EventMarker';
-import { FloorStackMarker } from './FloorStackMarker';
+import { DangerStackMarker } from './DangerStackMarker';
 import { DroneMarker } from './DroneMarker';
 import { DroneTrail, type OverlayEmphasis } from './DroneTrail';
 import { SwarmOverlay } from './SwarmOverlay';
+import { DroneHeadings } from './DroneHeadings';
+import { MapToolLayer } from './MapToolLayer';
 import { DiscoveryPing } from './DiscoveryPing';
 import './TacticalMap.css';
 
@@ -33,6 +36,11 @@ export interface TacticalMapProps {
   /** Fresh discoveries (new event IDs since the previous poll) to radar-ping. */
   pulses: Map<string, DiscoveryPulse>;
   layers: MapLayers;
+  /** Active map tool (place a waypoint / draw a patrol area), if any. */
+  tool?: MapTool | null;
+  /** Drone steering from the map; absent = read-only headings. */
+  onSetWaypoint?: (droneIds: string[], coords: LatLng) => void;
+  onSetArea?: (droneIds: string[], bounds: [LatLng, LatLng]) => void;
 }
 
 /** Adds the offline procedural basemap once. */
@@ -58,6 +66,22 @@ function MapFocus({ focus }: { focus: FocusRequest | null }) {
   return null;
 }
 
+/**
+ * Once, when the first dangers or drones arrive, fit the view to them, so the
+ * map opens on the mission wherever the agent's coordinates are.
+ */
+function FitToFirstData({ points }: { points: LatLng[] }) {
+  const map = useMap();
+  const done = useRef(false);
+  useEffect(() => {
+    if (done.current || points.length === 0) return;
+    done.current = true;
+    if (points.length === 1) map.setView(points[0], Math.max(map.getZoom(), 16));
+    else map.fitBounds(L.latLngBounds(points), { padding: [80, 80], maxZoom: 17 });
+  }, [map, points]);
+  return null;
+}
+
 const EMPTY: string[] = [];
 
 export function TacticalMap({
@@ -71,17 +95,21 @@ export function TacticalMap({
   swarm,
   pulses,
   layers,
+  tool = null,
+  onSetWaypoint,
+  onSetArea,
 }: TacticalMapProps) {
   const selectedEventId = selection?.kind === 'event' ? selection.id : null;
   const selectedDroneId = selection?.kind === 'drone' ? selection.id : null;
 
   const { singles, stacks } = useMemo(
-    () => (layers.floorStacks ? groupFloorStacks(events) : { singles: events, stacks: [] }),
-    [events, layers.floorStacks],
+    () => (layers.stacks ? groupColocated(events) : { singles: events, stacks: [] }),
+    [events, layers.stacks],
   );
+  const allPoints = useMemo(() => [...events.map((e) => e.coords), ...drones.map((d) => d.coords)], [events, drones]);
 
-  // How strongly drone overlays are drawn under the current lens.
-  const droneLensDim = lens === 'medics' || lens === 'engineers';
+  // Drones step back while a danger-type filter is active.
+  const droneLensDim = isDangerLens(lens);
   const selectedDrone = selectedDroneId ? drones.find((d) => d.id === selectedDroneId) ?? null : null;
   const eventIds = useMemo(() => new Set(events.map((e) => e.id)), [events]);
   const activePulses = useMemo(() => [...pulses.values()].filter((p) => eventIds.has(p.eventId)), [pulses, eventIds]);
@@ -109,6 +137,7 @@ export function TacticalMap({
       <OfflineBasemap />
       <ZoomControl position="bottomright" />
       <MapFocus focus={focus} />
+      <FitToFirstData points={allPoints} />
 
       {/* Vector overlays (canvas) sit below all markers. */}
       <SwarmOverlay
@@ -118,6 +147,16 @@ export function TacticalMap({
         showScan={layers.scanRadius}
         emphasisFor={emphasisFor}
       />
+      {/* Where each drone is flying and the area it was told to patrol. */}
+      {layers.headings && (
+        <DroneHeadings
+          drones={drones}
+          emphasisFor={emphasisFor}
+          onMoveWaypoint={onSetWaypoint ? (id, coords) => onSetWaypoint([id], coords) : undefined}
+          onMoveArea={onSetArea}
+        />
+      )}
+      {onSetWaypoint && onSetArea && <MapToolLayer tool={tool} onWaypoint={onSetWaypoint} onArea={onSetArea} />}
       {/* Offline recon trail: only for the selected drone, so the map stays readable. */}
       {layers.trails && selectedDrone && <DroneTrail key={selectedDrone.id} drone={selectedDrone} />}
 
@@ -134,7 +173,7 @@ export function TacticalMap({
       ))}
 
       {stacks.map((stack) => (
-        <FloorStackMarker
+        <DangerStackMarker
           key={stack.id}
           stack={stack}
           lens={lens}

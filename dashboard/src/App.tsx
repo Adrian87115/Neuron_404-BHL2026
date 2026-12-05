@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Lens, Selection } from './types';
 import { useBridgeState } from './hooks/useBridgeState';
 import { useDiscoveries } from './hooks/useDiscoveries';
@@ -9,6 +9,8 @@ import { TopBar, type ConnectionState, type SearchResult } from './components/To
 import { LeftDrawer } from './components/LeftDrawer';
 import { AiRibbon } from './components/AiRibbon';
 import { MapLayersControl, useMapLayers } from './components/MapLayersControl';
+import { MapToolBanner } from './components/MapToolBanner';
+import { useDroneControl } from './hooks/useDroneControl';
 
 type MapLens = Exclude<Lens, 'resources'>;
 
@@ -24,7 +26,11 @@ export default function App() {
   const [layers, setLayers] = useMapLayers();
 
   const events = useMemo(() => state?.events ?? [], [state]);
-  const drones = useMemo(() => state?.drones ?? [], [state]);
+  const rawDrones = useMemo(() => state?.drones ?? [], [state]);
+  const names = useMemo(() => new Map(rawDrones.map((d) => [d.id, d.name])), [rawDrones]);
+  const control = useDroneControl(names);
+  // The operator's latest map edits stay visible until the agent confirms them.
+  const drones = useMemo(() => control.apply(rawDrones), [control, rawDrones]);
 
   // Swarm discovery: computed from the full (unfiltered) state.
   const swarm = useMemo(() => swarmIndex(events, drones), [events, drones]);
@@ -87,16 +93,21 @@ export default function App() {
 
   const closeDrawer = useCallback(() => setSelection(null), []);
 
+  // Escape cancels an active map tool first, then closes the drawer.
+  const toolRef = useRef(control.tool);
+  toolRef.current = control.tool;
+  const cancelTool = control.cancelTool;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
-      setSelection(null);
+      if (toolRef.current) cancelTool();
+      else setSelection(null);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [cancelTool]);
 
   const connection: ConnectionState = bridge.offline ? 'offline' : state ? 'online' : 'connecting';
 
@@ -113,7 +124,12 @@ export default function App() {
         swarm={swarm}
         pulses={pulses}
         layers={layers}
+        tool={control.tool}
+        onSetWaypoint={control.setWaypoint}
+        onSetArea={control.setArea}
       />
+
+      <MapToolBanner tool={control.tool} notice={control.notice} names={names} onCancel={control.cancelTool} />
 
       <MapLayersControl layers={layers} onChange={setLayers} />
 
@@ -124,6 +140,7 @@ export default function App() {
         drones={drones}
         onPickResult={onPickResult}
         simTime={state ? state.sim_time : null}
+        simTimeIso={state?.sim_time_iso ?? null}
         connection={connection}
         lens={activeLens}
         onLensChange={onLensChange}
@@ -140,9 +157,10 @@ export default function App() {
         onOpenEvent={openEventAndFocus}
         onOpenDrone={openDroneAndFocus}
         swarm={swarm}
+        control={control}
       />
 
-      <AiRibbon stream={state?.ai_stream ?? null} drawerOpen={selection !== null && expanded} />
+      <AiRibbon thinking={state?.ai_thinking ?? null} drawerOpen={selection !== null && expanded} />
     </div>
   );
 }

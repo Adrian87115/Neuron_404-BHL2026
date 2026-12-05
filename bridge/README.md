@@ -24,19 +24,25 @@ No database server and no ORM.
 
 What it does:
 
-- Accepts data on four channels: `events`, `drones`, `ai_stream`, `resources`.
+- Accepts the AI agent's unified **mission** payload (see [The mission contract](#the-mission-contract))
+  and splits it into four channels: `events`, `drones`, `ai_stream`, `resources`. The four
+  channels can also be sent one by one, as before.
 - Keeps the latest state of each channel and a time-stamped history for replay.
+- Serves drone photos from a folder chosen at start-up, at `/photos/...`.
 - Stores operator decisions until Unity or the agent marks them done or failed.
 - Provides mock crisis data and a live simulation for development.
 
 | File | Role |
 |---|---|
-| `main.py` | web service, folder watcher, simulation clock |
+| `main.py` | web service, folder watcher, simulation clock, `/photos` |
+| `mission.py` | the mission contract: parsing and normalization (no I/O) |
 | `db.py` | all database code |
-| `seed_mock.py` | mock data generator and simulator |
-| `smoke_test.py` | automatic end-to-end check (27 checks) |
+| `seed_mock.py` | mock mission generator and simulator |
+| `placeholder_photos.py` | writes the mock's placeholder JPEGs (standard library only) |
+| `smoke_test.py` | automatic end-to-end check (42 checks) |
 | `requirements.txt` | the two third-party packages |
 | `dropzone/` | watched folder for JSON files |
+| `photos/` | default photo folder, created automatically |
 | `data/mission.db` | database, created automatically |
 
 | Database table | Holds |
@@ -59,6 +65,12 @@ environment active:
 | `--port 9000` | use another port (default 8000) |
 | `--host 0.0.0.0` | allow other machines on the network (there is no authentication) |
 | `--access-log` | print one line per HTTP request |
+| `--photos-dir /abs/path` | folder served at `/photos` (default: `PHOTOS_DIR`, else `photos/` next to `main.py`); created if missing |
+
+For example, to serve the agent's own capture folder:
+
+    python main.py --photos-dir /home/me/drone_captures
+    PHOTOS_DIR=/home/me/drone_captures python main.py      # same, with an environment variable
 
 Stop with `Ctrl+C`. Run a single process only (no `--workers`).
 
@@ -77,7 +89,8 @@ Copy the `wheels/` folder across (for example by USB stick), then:
 ### Reset (required before each new simulation run)
 
 Stop the server, delete the `data/` folder and the `.json` files in
-`dropzone/` (including `clock.json`). Back up anything you want to keep.
+`dropzone/` (including `clock.json` and `mission.json`). Back up anything you
+want to keep. The photo folder is left alone.
 
 ## 3. Interface
 
@@ -87,19 +100,93 @@ Stop the server, delete the `data/` folder and the `.json` files in
   writes the matching file in `dropzone/`.
 - **File drop:** write `dropzone/{channel}.json`. It is picked up within about a second.
 
-`events` and `drones` must be JSON arrays; `ai_stream` and `resources` must be
-JSON objects.
+`events` and `drones` must be JSON arrays; `ai_stream`, `resources` and
+`mission` must be JSON objects.
+
+### The mission contract
+
+The AI agent sends the whole picture in one payload, by `POST /api/ingest/mission`
+or by writing `dropzone/mission.json`:
+
+```json
+{
+  "sim_time": "2026-12-05T18:20:00Z",
+  "drones": [{
+    "drone_id": "D_01", "name": "Hugo-1", "status": "PATROLLING",
+    "battery_pct": 87, "signal_pct": 92,
+    "coordinates": { "lat": 52.2297, "lon": 21.0122 },
+    "assigned_danger_id": "DG_001",
+    "offline_replay_trail": [
+      { "time": "2026-12-05T18:16:10Z", "lat": 52.2305, "lon": 21.0090, "note": "Signal lost" }
+    ]
+  }],
+  "dangers_found": [{
+    "danger_id": "DG_001",
+    "description": "Smoke detected near building roof",
+    "coordinates": { "lat": 52.2319, "lon": 21.0067 },
+    "photos": ["photos/DG_001_1.jpg", "photos/DG_001_2.jpg"],
+    "confidence": 0.82,
+    "detected_at": "2026-12-05T18:17:42Z",
+    "drone_ids": ["D_01", "D_02"],
+    "photo_count": 2,
+    "danger_type": "fire",
+    "freshness_pct": 95,
+    "instructions": ["Establish 50m upwind perimeter around roof smoke plume."],
+    "citations": [{ "ref_id": "#1", "dataset": "medrescue", "section": "Smoke & Thermal Hazard §3.1" }]
+  }],
+  "ai_thinking": {
+    "active_model": "qwen2.5:7b",
+    "current_step": "Cross-checking D_01 & D_02 thermal captures",
+    "confidence": 0.82,
+    "thought_summary": "Two drones corroborated roof smoke at DG_001.",
+    "thought_steps": ["Ingested 2 frames from D_01 and D_02"]
+  },
+  "resources": {
+    "datasets": [{ "name": "medrescue", "records": 1420, "status": "INDEXED_OFFLINE" }],
+    "field_units": [{ "unit_id": "FIRE-1", "role": "fire", "status": "AVAILABLE",
+                      "coordinates": { "lat": 52.2280, "lon": 21.0150 } }]
+  }
+}
+```
+
+`ai_thinking` and `resources` are optional. A section that is left out keeps its
+last value, so partial updates work. What the bridge does with it (`mission.py`):
+
+| Mission field | Stored as |
+|---|---|
+| `sim_time` (ISO-8601 or number) | Unix seconds on the timeline; the original string is kept and returned as `sim_time_iso` |
+| `drones[]` | `drones` channel: `drone_id` → `id`, `coordinates` → `coords` `[lat, lon]`; trail points get `coords` and a numeric `t` |
+| `dangers_found[]` | `events` channel: `danger_id` → `id`, `description` → `title`, `coordinates` → `coords`, `confidence` 0–1 → `confidence_pct` 0–100, `drone_ids` → `discovered_by`; `photo_count` defaults to the number of photos |
+| missing `danger_type` | inferred from keywords in `description` (English and Polish): `fire`, `collapse`, `hazmat`, `medical`, else `unknown`; `danger_type_inferred: true` marks it |
+| `ai_thinking` | `ai_stream` channel (old name kept for compatibility), plus `confidence_pct`; `/api/state` returns it under both names |
+| `resources.field_units[]` | `unit_id` → `id`, `role` → `type` (upper case), `coordinates` → `coords` |
+| the whole payload | `mission` history (`/api/history/mission`), for replay and debugging |
+
+The four derived channels are also written to their dropzone files. Unknown
+extra fields pass through unchanged. A malformed mission (bad `sim_time`, a
+danger without `danger_id`, a non-array `drones`) is rejected with 400, or, for
+a dropped file, logged while the last good state is kept.
+
+### Photos
+
+Photo references in `photos[]` are resolved against the photo folder:
+`"photos/DG_001_1.jpg"`, `"DG_001_1.jpg"` and `"/photos/DG_001_1.jpg"` all mean
+`http://127.0.0.1:8000/photos/DG_001_1.jpg`. An absolute file path inside the
+photo folder is rewritten to `photos/<relative path>`; any other absolute path
+is reduced to its file name.
 
 ### Endpoints
 
 | Method and path | Purpose |
 |---|---|
 | `POST /api/ingest/{channel}?sim_timestamp=` | store JSON (timestamp optional) |
-| `POST /api/clock` | body `{"sim_timestamp": 12.5}` sets the simulation clock |
-| `GET /api/state` | all four channels plus `sim_time` and `server_time` |
+| `POST /api/ingest/mission?sim_timestamp=` | store a unified mission (split into the four channels) |
+| `POST /api/clock` | body `{"sim_timestamp": 12.5}` or `{"sim_timestamp": "2026-12-05T18:20:00Z"}` sets the simulation clock |
+| `GET /api/state` | the four channels, `ai_thinking` (same as `ai_stream`), `sim_time`, `sim_time_iso`, `server_time` |
 | `GET /api/state/{channel}` | latest JSON of one channel (404 if none yet) |
 | `GET /api/history/{channel}?limit=50&from_ts=&to_ts=` | history in simulation time, oldest first (limit 1-500) |
-| `GET /api/query/events?discipline=medics&min_freshness=50` | filtered latest events |
+| `GET /api/query/events?danger_type=fire&min_freshness=50` | filtered latest events (`discipline=` still works for old data) |
+| `GET /photos/{path}` | a file from the photo folder |
 | `POST /api/operator/action` | body `{"action_type", "target_id", "payload"}`, stored as `PENDING` |
 | `GET /api/operator/actions?status=PENDING` | poll actions, oldest first |
 | `POST /api/operator/action/{id}/status` | body `{"status": "DONE"}` or `{"status": "FAILED"}` |
@@ -117,8 +204,9 @@ Windows PowerShell:
 ## 4. Simulation time
 
 History and replay use **simulation time**: any number that rises during a run,
-for example seconds since the start. Laptop time is stored separately as
-`recorded_at`.
+for example seconds since the start, or an ISO-8601 time such as
+`"2026-12-05T18:20:00Z"`, which is stored as Unix seconds (UTC). Laptop time is
+stored separately as `recorded_at`.
 
 | How to provide it | Effect |
 |---|---|
@@ -126,6 +214,7 @@ for example seconds since the start. Laptop time is stored separately as
 | `POST /api/clock` | sets the shared clock |
 | `POST /api/ingest/{channel}?sim_timestamp=12.5` | stamps that message; can move the clock forward |
 | `"sim_timestamp"` field inside `ai_stream` or `resources` | same as above |
+| `"sim_time"` field of a mission | same as above; an ISO string is also kept for display |
 
 Data without its own time gets the shared clock, or 0 if no time has arrived
 yet. With file drops, write `clock.json` **before** the data files.
@@ -134,26 +223,33 @@ yet. With file drops, write `clock.json` **before** the data files.
 
 In a second terminal, while the server runs:
 
-    python seed_mock.py              # write the mock files once
+    python seed_mock.py              # write one mock mission
     python seed_mock.py --simulate   # then update every 3 s (Ctrl+C stops)
 
-Options: `--interval 1.5`, `--ticks 10`. Both commands **overwrite** the data
-files and `clock.json`, so do not run them while real data is being sent.
+Options: `--interval 1.5`, `--ticks 10`, `--photos-dir` (use the same folder as
+the bridge; `PHOTOS_DIR` works too). Both commands **overwrite**
+`dropzone/mission.json`, so do not run them while real data is being sent.
 
-The mock scenario is six invented incidents in Warsaw, including two stacked at
-one location on different floors, and four drones. Drones fly to incidents, scan
-and confirm them, and one recovers from a lost connection. After all incidents
-are confirmed the scenario restarts. `resources.json` is written only at the
-start. Operator actions do not influence the simulation.
+The mock is written in the mission format: three drones (`D_01` "Hugo-1",
+`D_02` "Hugo-2", `D_03` "Hugo-3") patrol central Warsaw around 52.2319, 21.0067
+and discover five invented dangers (`DG_001` ... `DG_005`): one of each type,
+two of them stacked at the same spot. `DG_001` and `D_01` match the contract
+example above. Hugo-1 loses its link over the burning roof, captures `DG_001`
+onboard and uploads it with its replay trail when it reconnects; Hugo-2 later
+corroborates it and adds the second photo. Confidence rises while a drone scans
+and a danger counts as confirmed at 0.75. After everything is confirmed the
+scenario restarts. Two dangers are sent without `danger_type`, so the bridge's
+inference is exercised. `resources` is sent only at the start.
 
-Data conventions that Unity and the dashboard follow:
+The first run writes six placeholder JPEGs (`DG_001_1.jpg` ...) into the photo
+folder, procedurally drawn by `placeholder_photos.py`, so the dashboard's photo
+viewer works offline. Existing files are not overwritten.
 
-- Events have `id`, `title` and `coords` (`[lat, lng]`) besides the originally specified fields.
-- `bbox` is `[x, y, width, height]` as fractions (0-1) of the photo.
-- `photo_url` values are placeholders; there are no image files and the bridge serves none.
-- `pending_tie_breaker` is `null` when there is no open question.
-- `offline_replay_trail[].time` is in simulation time. Mock time starts at 60.
+Data conventions:
+
+- Mock time starts at `2026-12-05T18:20:00Z`; trail and detection times are ISO-8601.
 - Citation sections are marked `MOCK` because they are invented.
+- Operator actions do not influence the simulation.
 
 ## 6. Design decisions
 
@@ -178,6 +274,10 @@ Data conventions that Unity and the dashboard follow:
 | Files written to a temporary file, then renamed | readers never see half-written JSON from the bridge |
 | Unreadable JSON is logged and the last good state kept | a partial write cannot blank the dashboard |
 | Only the array / object type is validated | schemas can grow without bridge changes |
+| A mission is split into the existing four channels | the dashboard, history and old senders keep working unchanged |
+| Mission normalization lives in `mission.py`, with no I/O | easy to read and to test on its own |
+| Missing `danger_type` inferred from keywords, and marked | the agent may leave it out; the dashboard can show it was guessed |
+| Photos served by FastAPI `StaticFiles` from one folder | no extra server; the folder is chosen once at start-up |
 | UTF-8 byte-order mark accepted | some Windows and C# writers add one |
 | `NaN` and `Infinity` rejected | the browser cannot parse them as JSON |
 | Database saved before the file is mirrored | rejected data never reaches disk; `file_synced` reports a failed mirror |
@@ -202,11 +302,11 @@ Data conventions that Unity and the dashboard follow:
 | Choice | Why |
 |---|---|
 | Standard library only, writing files | runs without the server and exercises the folder watcher |
-| Added `id`, `title`, `coords` to events | drones must refer to events and the map needs positions |
-| `bbox` as fractions; `photo_url` as placeholder | independent of photo size; stays offline |
+| Writes the mission format, not the four channels | the mock tests the same path as the real agent |
+| Placeholder photos are real JPEGs from a tiny built-in encoder | no Pillow or downloads needed; the viewer is tested with real images |
 | Invented citations marked `MOCK` | they must not be mistaken for real references |
-| Drones drive scan progress | status, progress and history stay consistent |
-| Events not being scanned lose freshness, down to 20 | "older" had to be defined; 20 is the bottom of the specified range |
+| Drones drive confidence | status, confidence and history stay consistent |
+| Dangers no drone is on lose freshness, down to 20 | "older" had to be defined; 20 is the bottom of the specified range |
 
 ### Additions beyond the original specification
 
@@ -222,7 +322,7 @@ Data conventions that Unity and the dashboard follow:
 
 | What | Result |
 |---|---|
-| `smoke_test.py`: both ingestion methods, queries, history, errors, operator actions, CORS, simulation clock, mock data | final version (27 checks) reported as passing by the developer, 2026-12-05 |
+| `smoke_test.py`: both ingestion methods, queries, history, errors, operator actions, CORS, simulation clock, mission normalization, `--photos-dir`, mock data and photos | 42 checks, all passing, 2026-12-05 |
 | Database layer, including concurrent reads and writes | passed during development |
 | Mock scenario consistency over 200 randomized runs | passed during development |
 | Long-duration run | not tested |

@@ -1,66 +1,66 @@
 // Shapes returned by the local FastAPI bridge (GET /api/state).
-// Fields the bridge may evolve are typed loosely and normalized in api.ts,
-// so components can rely on arrays/objects always being present.
+// The bridge turns the agent's unified "mission" payload into these channels.
+// Fields are normalized in api.ts, so components can rely on arrays/objects
+// always being present.
+
+import type { DangerFilter, DangerType } from './danger';
+
+export type { DangerFilter, DangerType } from './danger';
 
 export type LatLng = [lat: number, lng: number];
 
-/** Annotation box as `[x, y, width, height]`, each a 0–1 fraction of the photo. */
-export type AnnotationBox = [x: number, y: number, width: number, height: number];
-
-export interface Annotation {
-  box: AnnotationBox;
-  label?: string;
-  confidence?: number;
-  [extra: string]: unknown;
-}
-
-export interface EventStep {
-  id?: string;
-  text: string;
-  done: boolean;
-  [extra: string]: unknown;
-}
-
 export interface Citation {
-  id?: string;
-  label: string;
-  source?: string;
+  /** e.g. "#1" */
+  ref_id: string;
+  /** e.g. "medrescue" */
+  dataset: string | null;
+  /** e.g. "Smoke & Thermal Hazard §3.1" */
+  section: string;
   [extra: string]: unknown;
 }
 
+/** A danger found by the swarm (`dangers_found[]` in the mission contract). */
 export interface DisasterEvent {
+  /** danger_id, e.g. "DG_001" */
   id: string;
+  /** The danger's description (also used as its title). */
   title: string;
   coords: LatLng;
-  floor_level: number | string | null;
-  discipline_tags: string[];
+  danger_type: DangerType;
+  /** True when the bridge guessed danger_type from the description. */
+  danger_type_inferred: boolean;
+  /** 0–100 (the contract sends confidence as 0.0–1.0). */
+  confidence_pct: number;
+  /** Corroboration phase source: the bridge's state if sent, else derived from confidence. */
   corroboration_state: string;
-  /** 0–100 */
+  /** 0–100, drawn as the outer ring arc. Defaults to confidence_pct. */
   scan_progress: number;
   /** 0–100 */
   freshness_pct: number;
-  hazard_type: string;
-  photo_url: string | null;
-  annotations: Annotation[];
-  conflict_flag: boolean | string | null;
-  steps: EventStep[];
-  citations: Citation[];
-  /**
-   * Optional: who found this event. The bridge sends one string (a drone ID such as
-   * "D-02", or a source such as "RADIO_DISPATCH"); arrays are accepted too. Defaults to [].
-   */
+  /** Absolute photo URLs, already resolved against the bridge. */
+  photos: string[];
+  /** How many photos the drones captured (can exceed photos.length while uploading). */
+  photo_count: number;
+  /** Original detected_at string (ISO-8601), if any. */
+  detected_at: string | null;
+  /** Drone IDs that found / corroborated this danger (drone_ids). */
   discovered_by: string[];
+  instructions: string[];
+  citations: Citation[];
+  conflict_flag: boolean | string | null;
 }
 
 export interface TrailPoint {
   coords: LatLng;
   /** Optional sim time (s) the point was recorded. */
   t?: number;
+  /** Optional original time label (ISO-8601). */
+  time?: string;
   /** Optional: recorded while the drone had no link to the bridge (replayed later). */
   offline?: boolean;
   /** Optional link quality at this point, 0–100. */
   signal_pct?: number;
-  /** Optional free-text note from the drone (e.g. "Link lost, recording onboard"). */
+  /** Optional free-text note from the drone (e.g. "Signal lost"). */
   note?: string;
 }
 
@@ -73,31 +73,49 @@ export interface Drone {
   battery_pct: number;
   /** 0–100 */
   signal_pct: number;
+  /** assigned_danger_id */
   assigned_event_id: string | null;
   offline_replay_trail: TrailPoint[];
-  /** Event IDs this drone has found. */
+  /** Danger IDs this drone has found. */
   found_history: string[];
   /** Optional sensor footprint radius in metres; null = use the map default. */
   scan_radius_m: number | null;
+  /** Where the drone is flying right now, if the agent reports it. */
+  target: DroneTarget | null;
+  /** The box the drone is told to patrol (operator / agent focus), if any. */
+  patrol_area: PatrolArea | null;
 }
 
-export type PipelineStage = 'BEGIN' | 'DEPLOY' | 'ANALYZE' | 'BRIEF';
-export const PIPELINE_STAGES: readonly PipelineStage[] = ['BEGIN', 'DEPLOY', 'ANALYZE', 'BRIEF'];
-
-export interface TieBreaker {
-  id: string;
-  prompt: string;
-  options: string[];
-  [extra: string]: unknown;
+/**
+ * waypoint = patrol leg, inspect = flying over to check something, base = returning to base,
+ * operator = a waypoint the operator set on this map.
+ */
+export interface DroneTarget {
+  coords: LatLng;
+  kind: 'waypoint' | 'inspect' | 'base' | 'operator';
 }
 
-export interface AiStream {
-  pipeline_stage: PipelineStage;
+/** A map tool waiting for the operator's click (waypoint) or drag (patrol area). */
+export interface MapTool {
+  kind: 'waypoint' | 'area';
+  droneIds: string[];
+}
+
+export interface PatrolArea {
+  label: string;
+  /** [[south, west], [north, east]] */
+  bounds: [LatLng, LatLng];
+}
+
+/** The agent's reasoning (`ai_thinking` in the mission contract). */
+export interface AiThinking {
   active_model: string;
+  /** Free text: whatever the agent is doing right now. */
+  current_step: string;
   /** 0–100 */
   confidence_pct: number;
   thought_summary: string;
-  pending_tie_breaker: TieBreaker | null;
+  thought_steps: string[];
 }
 
 export interface Dataset {
@@ -111,7 +129,7 @@ export interface Dataset {
 export interface FieldUnit {
   id: string;
   name: string;
-  /** e.g. USAR, MED, FIRE */
+  /** e.g. FIRE, MEDICAL, RESCUE, HAZMAT */
   unit_type: string;
   status: string;
   coords: LatLng | null;
@@ -126,20 +144,16 @@ export interface Resources {
 export interface BridgeState {
   events: DisasterEvent[];
   drones: Drone[];
-  ai_stream: AiStream;
+  ai_thinking: AiThinking;
   resources: Resources;
   sim_time: number;
+  /** The simulation clock as the agent sent it (ISO-8601), when available. */
+  sim_time_iso: string | null;
   server_time: number;
 }
 
-export interface OperatorActionRequest {
-  action_type: string;
-  target_id: string | null;
-  payload: Record<string, unknown>;
-}
-
-/** Map role lens selected in the top bar. */
-export type Lens = 'all' | 'medics' | 'engineers' | 'drones' | 'resources';
+/** Top-bar filter: all dangers, one danger type, drones, or the resources panel. */
+export type Lens = 'all' | DangerFilter | 'drones' | 'resources';
 
 /** What the left drawer is showing. */
 export type Selection =
@@ -149,12 +163,12 @@ export type Selection =
 
 // ---- Derived, map-side overlay types (computed in src/map/overlays.ts) ----
 
-/** Events at exactly the same [lat, lng] (e.g. different floors of one building). */
-export interface FloorStack {
-  /** Stable key: sorted member event IDs. */
+/** Dangers at exactly the same [lat, lng], shown as one numbered stack. */
+export interface DangerStack {
+  /** Stable key: sorted member IDs. */
   id: string;
   coords: LatLng;
-  /** Highest floor first. */
+  /** Sorted by danger ID. */
   events: DisasterEvent[];
 }
 
@@ -170,8 +184,10 @@ export interface DiscoveryPulse {
 
 /** Overlay layers the operator can toggle. */
 export interface MapLayers {
+  /** Drone destinations (dashed line + target mark) and patrol areas. */
+  headings: boolean;
   trails: boolean;
   swarmLinks: boolean;
   scanRadius: boolean;
-  floorStacks: boolean;
+  stacks: boolean;
 }

@@ -7,10 +7,9 @@ from pathlib import Path
 from urllib.parse import quote
 
 from . import config as C
-from .config import Config, now_iso
+from .config import Config, now_iso, write_atomic
 from .i18n import t, type_label
 from .incidents import list_incidents
-from .mapgen import write_atomic
 
 
 def generate_report(conn: sqlite3.Connection, cfg: Config) -> Path:

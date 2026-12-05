@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import type { DisasterEvent, Drone, Resources, Selection } from '../types';
 import { EventDetails } from './drawer/EventDetails';
 import { DroneDetails } from './drawer/DroneDetails';
+import type { DroneControl } from '../hooks/useDroneControl';
 import { ResourcesPanel } from './drawer/ResourcesPanel';
 import { colocatedEvents } from '../map/overlays';
 import './LeftDrawer.css';
@@ -20,10 +21,12 @@ export interface LeftDrawerProps {
   onOpenDrone?: (id: string) => void;
   /** Optional: eventId → drone IDs that found it. */
   swarm?: Map<string, string[]>;
+  /** Optional: steer drones from the drawer (waypoint / patrol area tools). */
+  control?: DroneControl;
 }
 
 const MODE_LABEL: Record<Selection['kind'], string> = {
-  event: 'Event',
+  event: 'Danger',
   drone: 'Drone',
   resources: 'Resources',
 };
@@ -49,6 +52,7 @@ export function LeftDrawer({
   onOpenEvent,
   onOpenDrone,
   swarm,
+  control,
 }: LeftDrawerProps) {
   const visible = selection !== null && expanded;
 
@@ -66,12 +70,12 @@ export function LeftDrawer({
         onOpenDrone={onOpenDrone}
       />
     ) : (
-      <Missing kind="Event" id={selection.id} />
+      <Missing kind="Danger" id={selection.id} />
     );
   } else if (selection?.kind === 'drone') {
     const drone = drones.find((d) => d.id === selection.id);
     content = drone ? (
-      <DroneDetails drone={drone} events={events} onOpenEvent={onOpenEvent} />
+      <DroneDetails drone={drone} events={events} onOpenEvent={onOpenEvent} control={control} />
     ) : (
       <Missing kind="Drone" id={selection.id} />
     );

@@ -6,7 +6,9 @@
   z-index: 1000;
   display: flex;
   align-items: flex-start;
-  flex-wrap: wrap;
+  /* No wrapping of the bar itself: a second row would start at the left edge, on top of the side drawer
+     (which opens at --drawer-top, right under the search pill). The lens pills wrap inside their own column. */
+  flex-wrap: nowrap;
   gap: 8px 10px;
   pointer-events: none;
 }
@@ -190,6 +192,8 @@
 .lens-pills {
   display: flex;
   flex-wrap: wrap;
+  flex: 1 1 auto;
+  min-width: 0;
   gap: 8px;
   padding-top: 6px;
 }
@@ -226,8 +230,29 @@
   outline-offset: 2px;
 }
 
+.lens-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #f1f3f4;
+  color: #5f6368;
+  font: 700 11px/18px var(--font);
+  text-align: center;
+}
+
+.lens-pill.is-active .lens-count {
+  background: #1a73e8;
+  color: #fff;
+}
+
+.lens-pill.is-empty:not(.is-active) {
+  color: #80868b;
+}
+
 /* ---------- Bridge offline badge ---------- */
 .bridge-offline {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   gap: 6px;

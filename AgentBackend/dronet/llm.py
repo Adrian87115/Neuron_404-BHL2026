@@ -82,6 +82,7 @@ _MOCK_KEYWORDS = {
     "fire": "fire", "pozar": "fire", "flood": "flood", "powodz": "flood", "collapse": "collapsed_building",
     "ruin": "collapsed_building", "traffic": "traffic_incident", "crash": "traffic_incident",
     "wypadek": "traffic_incident", "people": "people_in_danger", "rescue": "people_in_danger",
+    "none": "none", "empty": "none", "clear": "none",
 }
 _MOCK_DESCRIPTIONS = {
     "fire": "Widoczny ogień i gęsty dym nad budynkiem.",

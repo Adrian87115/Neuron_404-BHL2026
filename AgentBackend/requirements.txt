@@ -2,3 +2,6 @@ agent-client-protocol>=1.1,<2
 openai>=1.40
 Pillow>=10
 pydantic>=2.6
+# the mission bridge (../bridge), started by DroNet
+fastapi>=0.110
+uvicorn>=0.29

@@ -1,0 +1,94 @@
+/* Label on the north-west corner of a drone patrol area (focus box). */
+.leaflet-marker-icon.area-label {
+  width: auto !important;
+  height: auto !important;
+  background: none;
+  border: none;
+}
+
+.area-label-text {
+  display: inline-block;
+  transform: translate(4px, 4px);
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: rgba(26, 115, 232, 0.92);
+  color: #fff;
+  font: 600 11px var(--font, sans-serif);
+  white-space: nowrap;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+}
+
+/* Drone target (end of the dashed heading line). Draggable ones show a grab cursor. */
+.leaflet-marker-icon.target-icon {
+  background: none;
+  border: none;
+}
+
+.target-dot {
+  display: block;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  margin: 3px;
+  border: 2.5px solid #1a73e8;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  transition: transform 120ms ease;
+}
+
+.target-icon.is-inspect .target-dot {
+  width: 14px;
+  height: 14px;
+  margin: 2px;
+}
+
+.target-icon.is-operator .target-dot {
+  width: 16px;
+  height: 16px;
+  margin: 1px;
+  border-color: #fff !important;
+  box-shadow: 0 0 0 2px #1a73e8, 0 2px 4px rgba(0, 0, 0, 0.35);
+}
+
+.target-icon.is-editable {
+  cursor: grab;
+}
+
+.target-icon.is-editable:hover .target-dot {
+  transform: scale(1.3);
+}
+
+.leaflet-dragging .target-icon.is-editable,
+.target-icon.is-editable.leaflet-drag-target {
+  cursor: grabbing;
+}
+
+/* Patrol area handles: corners resize, the centre moves the box. */
+.leaflet-marker-icon.area-handle {
+  box-sizing: border-box;
+  border-radius: 3px;
+  background: #fff;
+  border: 2px solid #1a73e8;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+.area-handle.is-corner {
+  cursor: nwse-resize;
+}
+
+.area-handle.is-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: #1a73e8;
+  cursor: move;
+}
+
+/* Map tools: crosshair while placing a waypoint or drawing an area. */
+.tactical-map.is-picking,
+.tactical-map.is-picking .leaflet-interactive {
+  cursor: crosshair !important;
+}

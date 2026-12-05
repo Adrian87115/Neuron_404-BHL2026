@@ -21,7 +21,7 @@ from PIL import Image, ImageDraw
 
 from . import config as C
 from .config import Config, now_iso
-from .geo import M_PER_DEG_LAT, step_towards
+from .geo import M_PER_DEG_LAT, haversine_m, step_towards
 
 log = logging.getLogger(__name__)
 
@@ -29,6 +29,16 @@ IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
 BATTERY_DRAIN_PER_S = 0.08   # % per second of flight → ~17 min from 100% to 20%; the return leg fits in 20%
 LOW_BATTERY = 20.0
 CHARGE_TIME_S = 30.0
+SITE_TYPES = ["fire", "collapse", "flood", "traffic"]   # placeholder / file-name keywords
+NONE_WORDS = ("none", "empty", "clear", "nothing")
+
+
+@dataclass
+class Site:
+    """A hidden incident in the simulated world. Only its photos reach the pipeline, never this object."""
+    lat: float
+    lon: float
+    kind: str
 
 
 @dataclass
@@ -84,6 +94,9 @@ class Drone:
     next_photo_in_s: float = 0.0
     last_ts: str = field(default_factory=now_iso)
     focus: Focus | None = None
+    visiting: Site | None = None     # flying over to photograph this site
+    waypoint: tuple[float, float] | None = None   # set by the operator (dashboard): fly there, photograph, resume
+    visited: dict = field(default_factory=dict)   # id(site) -> monotonic time of the last photo
 
 
 class Simulator:
@@ -96,6 +109,11 @@ class Simulator:
         self.drones = [Drone(f"drone-{i + 1}", cfg.base_lat, cfg.base_lon) for i in range(cfg.num_drones)]
         for d in self.drones:
             d.next_photo_in_s = self._photo_interval()
+        rng = random.Random(cfg.sim_seed)
+        a = cfg.area
+        self.sites = [Site(rng.uniform(a.lat_min, a.lat_max), rng.uniform(a.lon_min, a.lon_max),
+                           SITE_TYPES[i % len(SITE_TYPES)]) for i in range(cfg.sim_incident_sites)]
+        self._clock = 0.0
 
     # ------------------------------------------------------------------ interface
     async def start(self) -> None:
@@ -132,7 +150,8 @@ class Simulator:
             "drones": [
                 {"id": d.id, "lat": round(d.lat, 6), "lon": round(d.lon, 6), "battery": round(d.battery, 1),
                  "state": d.state, "photos_sent": d.photos_sent, "ts": d.last_ts,
-                 "focus": d.focus.as_dict() if d.focus else None}
+                 "focus": d.focus.as_dict() if d.focus else None,
+                 "target": self._target_of(d)}
                 for d in self.drones
             ],
         }
@@ -149,12 +168,15 @@ class Simulator:
         return [by_id[i] for i in drone_ids]
 
     def set_focus(self, drone_ids: list[str] | None, focus: Focus | None) -> list[str]:
-        """Patrol `focus` (None = the whole area again). Takes effect immediately unless returning/charging."""
+        """Patrol `focus` (None = the whole area again). Takes effect immediately unless returning/charging.
+
+        An operator waypoint is kept: the drone flies there first, then patrols the new area.
+        """
         drones = self.select(drone_ids)
         for d in drones:
             d.focus = focus
             if d.state == "flying":
-                d.target = None          # pick a new waypoint inside the focus right away
+                d.target, d.visiting = d.waypoint, None   # else: a new waypoint inside the focus right away
         log.info("Focus %s for %s", focus.label if focus else "whole area", [d.id for d in drones])
         return [d.id for d in drones]
 
@@ -163,8 +185,50 @@ class Simulator:
         drones = [d for d in self.select(drone_ids) if d.state == "flying"]
         for d in drones:
             d.state, d.target = "returning", (self.cfg.base_lat, self.cfg.base_lon)
+            d.waypoint, d.visiting = None, None
         log.info("Recalled to base: %s", [d.id for d in drones])
         return [d.id for d in drones]
+
+    def set_waypoint(self, drone_ids: list[str] | None, lat: float, lon: float) -> list[str]:
+        """Operator waypoint: the drone flies straight there, takes a photo and goes back to its patrol."""
+        self._check_inside(lat, lon)
+        drones = self.select(drone_ids)
+        busy = [d.id for d in drones if d.state != "flying"]
+        if busy:
+            raise ValueError(f"{', '.join(busy)}: returning to base or charging - try again when it is flying")
+        for d in drones:
+            d.waypoint = d.target = (float(lat), float(lon))
+            d.visiting = None
+        log.info("Waypoint %.5f, %.5f for %s", lat, lon, [d.id for d in drones])
+        return [d.id for d in drones]
+
+    def clear_waypoint(self, drone_ids: list[str] | None) -> list[str]:
+        drones = [d for d in self.select(drone_ids) if d.waypoint is not None]
+        for d in drones:
+            if d.state == "flying":
+                d.target = None
+            d.waypoint = None
+        log.info("Waypoint cleared for %s", [d.id for d in drones])
+        return [d.id for d in drones]
+
+    def box_focus(self, lat_min: float, lat_max: float, lon_min: float, lon_max: float, label: str) -> Focus:
+        """A box drawn by the operator, clipped to the area (at least ~50 m on each side)."""
+        a = self.cfg.area
+        lat_min, lat_max = sorted((float(lat_min), float(lat_max)))
+        lon_min, lon_max = sorted((float(lon_min), float(lon_max)))
+        lat_min, lat_max = max(a.lat_min, lat_min), min(a.lat_max, lat_max)
+        lon_min, lon_max = max(a.lon_min, lon_min), min(a.lon_max, lon_max)
+        min_dlat = 50 / M_PER_DEG_LAT
+        min_dlon = 50 / (M_PER_DEG_LAT * math.cos(math.radians((lat_min + lat_max) / 2)))
+        if lat_max - lat_min < min_dlat or lon_max - lon_min < min_dlon:
+            raise ValueError("the patrol area must lie inside the drone area and be at least 50 m wide and high")
+        return Focus(label, lat_min, lat_max, lon_min, lon_max)
+
+    def _check_inside(self, lat: float, lon: float) -> None:
+        a = self.cfg.area
+        if not (a.lat_min <= lat <= a.lat_max and a.lon_min <= lon <= a.lon_max):
+            raise ValueError(f"point {lat:.5f}, {lon:.5f} is outside the drone area "
+                             f"({a.lat_min}-{a.lat_max}, {a.lon_min}-{a.lon_max})")
 
     def direction_focus(self, direction: str) -> Focus:
         """Part of the area: north = northern third, north_east = NE corner (1/9), center = middle (1/9)."""
@@ -198,6 +262,15 @@ class Simulator:
         return Focus(label, max(a.lat_min, lat - dlat), min(a.lat_max, lat + dlat),
                      max(a.lon_min, lon - dlon), min(a.lon_max, lon + dlon))
 
+    def _target_of(self, d: Drone) -> dict | None:
+        """Where the drone flies now: base, the operator's waypoint, a spot to inspect (something caught its
+        camera) or a patrol waypoint."""
+        if d.state == "charging" or d.target is None:
+            return None
+        kind = ("base" if d.state == "returning" else "operator" if d.waypoint is not None
+                else "inspect" if d.visiting is not None else "waypoint")
+        return {"lat": round(d.target[0], 6), "lon": round(d.target[1], 6), "kind": kind}
+
     # ------------------------------------------------------------------ internals
     def _photo_interval(self) -> float:
         return random.uniform(self.cfg.photo_interval_min_s, self.cfg.photo_interval_max_s)
@@ -228,7 +301,14 @@ class Simulator:
         else:
             if d.state == "flying" and d.battery < LOW_BATTERY:
                 d.state, d.target = "returning", (self.cfg.base_lat, self.cfg.base_lon)
+                d.waypoint, d.visiting = None, None
                 log.info("%s low battery (%.0f%%), returning to base", d.id, d.battery)
+            if d.state == "flying" and d.waypoint is not None:
+                d.target = d.waypoint            # the operator's waypoint wins over patrol and site checks
+            elif d.state == "flying" and d.visiting is None:
+                site = self._site_in_range(d)
+                if site:
+                    d.visiting, d.target = site, (site.lat, site.lon)
             if d.target is None:
                 d.target = self._random_waypoint(d.focus)
             d.lat, d.lon, arrived = step_towards(d.lat, d.lon, *d.target, self.cfg.drone_speed_mps * dt)
@@ -237,8 +317,21 @@ class Simulator:
                 if d.state == "returning":
                     d.state, d.charge_left_s = "charging", CHARGE_TIME_S
                     log.info("%s landed at base, charging for %.0f s", d.id, CHARGE_TIME_S)
-                d.target = None
+                elif d.waypoint is not None:
+                    log.info("%s reached the operator waypoint %.5f, %.5f", d.id, *d.waypoint)
+                    site = self._site_near(d, self.cfg.merge_radius_m * 2)
+                    if site:
+                        d.visited[id(site)] = self._clock
+                    self._take_photo(d, site)
+                    d.next_photo_in_s = self._photo_interval()
+                    d.waypoint = None
+                elif d.visiting is not None:
+                    d.visited[id(d.visiting)] = self._clock
+                    self._take_photo(d, d.visiting)
+                    d.next_photo_in_s = self._photo_interval()
+                d.target, d.visiting = None, None
 
+        self._clock += dt
         d.last_ts = now_iso()
         self.conn.execute(
             "INSERT INTO telemetry(drone_id, ts, lat, lon, battery, state) VALUES (?,?,?,?,?,?)",
@@ -251,12 +344,37 @@ class Simulator:
                 d.next_photo_in_s = self._photo_interval()
                 self._take_photo(d)
 
-    def _take_photo(self, d: Drone) -> None:
+    def _site_near(self, d: Drone, radius_m: float) -> Site | None:
+        return next((s for s in self.sites if haversine_m(d.lat, d.lon, s.lat, s.lon) <= radius_m), None)
+
+    def _site_in_range(self, d: Drone) -> Site | None:
+        for s in self.sites:
+            last = d.visited.get(id(s))
+            if last is not None and self._clock - last < self.cfg.sim_revisit_s:
+                continue
+            if haversine_m(d.lat, d.lon, s.lat, s.lon) <= self.cfg.sim_detect_radius_m:
+                return s
+        return None
+
+    def _pick_source(self, site: Site | None) -> Path | None:
+        """A photo of the site's kind, or (no site) a photo of an empty scene. None = nothing to send."""
         sources = self._list_photos()
         if not sources:
-            log.warning("No photos available, %s skipped a photo", d.id)
+            return None
+        name = lambda p: p.relative_to(p.parents[1]).as_posix().lower() if len(p.parents) > 1 else p.name.lower()
+        empty = [p for p in sources if any(w in name(p) for w in NONE_WORDS)]
+        if site is None:
+            return random.choice(empty) if empty else None     # routine photo: nothing to see
+        kind = [p for p in sources if site.kind in name(p)]
+        pool = kind or [p for p in sources if p not in empty] or sources
+        return pool[self.sites.index(site) % len(pool)] if not kind else random.choice(kind)
+
+    def _take_photo(self, d: Drone, site: Site | None = None) -> None:
+        src = self._pick_source(site)
+        if src is None:
+            if site is not None:
+                log.warning("No photos available, %s skipped a photo", d.id)
             return
-        src = random.choice(sources)
         ts = datetime.now()
         dst = C.OUTPUT_PHOTOS / f"{d.id}_{ts:%Y%m%d-%H%M%S}{src.suffix.lower()}"
         shutil.copyfile(src, dst)

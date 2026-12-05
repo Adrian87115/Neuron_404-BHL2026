@@ -2,13 +2,14 @@ import { memo, useMemo } from 'react';
 import L from 'leaflet';
 import { Marker, Tooltip } from 'react-leaflet';
 import type { DisasterEvent } from '../types';
-import { DroneIcon, TONE_COLOR, corroborationTone, escapeHtml, hazardIcon, iconMarkup } from '../map/icons';
+import { DroneIcon, TONE_COLOR, corroborationTone, escapeHtml, iconMarkup } from '../map/icons';
+import { dangerInfo } from '../danger';
 import { corroborationPhase, freshnessTone, isStale } from '../map/overlays';
 import './markers.css';
 
 export interface EventMarkerProps {
   event: DisasterEvent;
-  /** 0–1, driven by the active role lens. */
+  /** 0–1: dimmed when a danger-type filter is active and this pin does not match it. */
   opacity: number;
   selected: boolean;
   onSelect: (id: string) => void;
@@ -27,7 +28,7 @@ export function quantizePct(pct: number, step = 5): number {
   return Math.round(pct / step) * step;
 }
 
-/** Shared HTML for the freshness ring (used by pins and floor stacks). */
+/** Shared HTML for the freshness ring (used by pins and danger stacks). */
 export function freshnessVars(freshness: number): string {
   return `--fresh:${TONE_COLOR[freshnessTone(freshness)]};--fresh-pct:${freshness}`;
 }
@@ -43,15 +44,17 @@ export function ringHtml(event: DisasterEvent): string {
 }
 
 /**
- * Teardrop pin for a disaster event:
- *   - pin colour   = corroboration state
+ * Teardrop pin for a danger:
+ *   - glyph        = danger type (fire, collapse, hazmat, medical; ⚠ when unknown)
+ *   - pin colour   = corroboration state (derived from confidence when the bridge sends none)
  *   - outer ring   = corroboration: dashed when unverified, a blue arc of scan_progress
  *                    while scanning, solid when confirmed, dashed purple on conflict
  *   - inner ring   = freshness_pct (dashed grey when stale)
- *   - top-right    = floor, top-left = conflict, right = swarm drones that found it
+ *   - top-right    = confidence %, top-left = conflict, right = swarm drones that found it
  */
 function EventMarkerImpl({ event, opacity, selected, onSelect, swarmCount = 0, discovering = false }: EventMarkerProps) {
-  const { id, title, hazard_type, corroboration_state, floor_level, conflict_flag } = event;
+  const { id, title, danger_type, corroboration_state, conflict_flag } = event;
+  const confidence = Math.round(event.confidence_pct);
   const hasConflict = Boolean(conflict_flag);
   const freshness = quantizePct(event.freshness_pct);
   const stale = isStale(event.freshness_pct);
@@ -63,10 +66,7 @@ function EventMarkerImpl({ event, opacity, selected, onSelect, swarmCount = 0, d
     const cls = ['evt-marker', selected && 'is-selected', stale && 'is-stale', discovering && 'is-new']
       .filter(Boolean)
       .join(' ');
-    const floor =
-      floor_level === null || floor_level === ''
-        ? ''
-        : `<span class="evt-floor">${escapeHtml(formatFloorShort(floor_level))}</span>`;
+    const badge = confidence > 0 ? `<span class="evt-confidence">${confidence}%</span>` : '';
     const swarm =
       swarmCount > 0
         ? `<span class="evt-swarm" title="Found by ${swarmCount} drone${swarmCount === 1 ? '' : 's'}">${iconMarkup(DroneIcon)}<b>${swarmCount}</b></span>`
@@ -74,14 +74,14 @@ function EventMarkerImpl({ event, opacity, selected, onSelect, swarmCount = 0, d
     const html =
       `<div class="${cls}" data-event-id="${escapeHtml(id)}" style="--pin:${color};${freshnessVars(freshness)}">` +
       ringHtml(event) +
-      `<div class="evt-pin"><span class="evt-glyph">${iconMarkup(hazardIcon(hazard_type))}</span></div>` +
-      floor +
+      `<div class="evt-pin"><span class="evt-glyph">${iconMarkup(dangerInfo(danger_type).icon)}</span></div>` +
+      badge +
       (hasConflict ? '<span class="evt-conflict" title="Conflict">!</span>' : '') +
       swarm +
       `</div>`;
     return L.divIcon({ html, className: 'evt-icon', iconSize: SIZE, iconAnchor: ANCHOR, tooltipAnchor: [0, -44] });
     // `event` is read through ringHtml; phase, scan and freshness are its inputs.
-  }, [id, hazard_type, corroboration_state, phase, scan, floor_level, hasConflict, selected, freshness, stale, swarmCount, discovering]);
+  }, [id, danger_type, corroboration_state, phase, scan, confidence, hasConflict, selected, freshness, stale, swarmCount, discovering]);
 
   const handlers = useMemo<L.LeafletEventHandlerFnMap>(() => ({ click: () => onSelect(id) }), [id, onSelect]);
 
@@ -120,7 +120,8 @@ export function EventTooltip({
         {event.title}
       </span>
       <span className="tt-meta">
-        {phaseLabel(event)} · {stale ? 'stale' : 'fresh'} {Math.round(event.freshness_pct)}%
+        {dangerInfo(event.danger_type).label} · {phaseLabel(event)} · {Math.round(event.confidence_pct)}% confidence ·{' '}
+        {stale ? 'stale' : 'fresh'} {Math.round(event.freshness_pct)}%
         {swarmCount > 0 && ` · found by ${swarmCount} drone${swarmCount === 1 ? '' : 's'}`}
       </span>
     </>
@@ -129,15 +130,8 @@ export function EventTooltip({
 
 export function phaseLabel(event: DisasterEvent): string {
   const phase = corroborationPhase(event.corroboration_state);
-  if (phase === 'scanning') return `Scanning ${Math.round(event.scan_progress)}%`;
+  if (phase === 'scanning') return 'Corroborating';
   return phase === 'unverified' ? 'Unverified' : phase === 'conflict' ? 'Conflict' : 'Confirmed';
-}
-
-export function formatFloorShort(floor: number | string): string {
-  const s = String(floor).trim().toUpperCase();
-  const n = typeof floor === 'number' ? floor : /^-?\d+$/.test(s) ? Number(s) : null;
-  if (n !== null) return n === 0 ? 'G' : n < 0 ? `B${Math.abs(n)}` : `F${n}`;
-  return s.length <= 4 ? s : s.slice(0, 3);
 }
 
 export const EventMarker = memo(EventMarkerImpl);

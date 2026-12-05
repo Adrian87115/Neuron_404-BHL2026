@@ -16,7 +16,7 @@ const OFFLINE_DOT = '#5f6368';
  * Offline recon trail for the SELECTED drone: a dashed polyline along
  * `offline_replay_trail`, with a breadcrumb dot per point. Evenly spaced dots
  * (always the first and last) and dots with a note carry a permanent sim-time
- * label ("T+44s · Link lost"); the others show theirs on hover. A Leaflet layer
+ * label ("18:16:10 · Signal lost", or "T+44s" for relative sim time); the others show theirs on hover. A Leaflet layer
  * holds a single tooltip, hence one or the other per dot. Offline dots are grey.
  */
 function DroneTrailImpl({ drone }: DroneTrailProps) {
@@ -41,7 +41,7 @@ function DroneTrailImpl({ drone }: DroneTrailProps) {
         />
       )}
       {points.map((p, i) => {
-        const time = formatSimSeconds(p.t) ?? `#${i + 1}`;
+        const time = formatSimSeconds(p.t, p.time) ?? `#${i + 1}`;
         const last = i === points.length - 1;
         return (
           <CircleMarker

@@ -24,7 +24,9 @@ log = logging.getLogger("bridge.db")
 # Paths are relative to this file, so it works from any working directory.
 DB_PATH = Path(__file__).resolve().parent / "data" / "mission.db"
 
-CHANNELS = ("events", "drones", "ai_stream", "resources")
+# "mission" holds the raw unified agent payload (history only); main.py splits
+# it into the other four, which are what the dashboard reads.
+CHANNELS = ("events", "drones", "ai_stream", "resources", "mission")
 
 # How long a writer waits for another writer to finish before giving up.
 BUSY_TIMEOUT_SECONDS = 5.0

@@ -1,18 +1,16 @@
 import type { DisasterEvent, Drone, Lens } from './types';
-
-/** Discipline tags (lower-case) that each role lens highlights. */
-export const LENS_TAGS: Record<'medics' | 'engineers', readonly string[]> = {
-  medics: ['medic', 'medics', 'medical', 'med', 'ems', 'triage', 'paramedic'],
-  engineers: ['engineer', 'engineers', 'engineering', 'eng', 'structural', 'civil', 'utilities'],
-};
+import { isDangerFilter } from './danger';
 
 export const DIMMED_OPACITY = 0.25;
 
+/** True when the lens is one of the four danger-type filters. */
+export function isDangerLens(lens: Lens): boolean {
+  return isDangerFilter(lens);
+}
+
+/** All, a matching danger type, or Resources: full strength. Drones lens and other types: dimmed. */
 export function eventMatchesLens(event: DisasterEvent, lens: Lens): boolean {
-  if (lens === 'medics' || lens === 'engineers') {
-    const wanted = LENS_TAGS[lens];
-    return event.discipline_tags.some((t) => wanted.includes(t.trim().toLowerCase()));
-  }
+  if (isDangerFilter(lens)) return event.danger_type === lens;
   return lens !== 'drones';
 }
 
@@ -26,8 +24,6 @@ export function matchesQuery(item: DisasterEvent | Drone, query: string): boolea
   const q = query.trim().toLowerCase();
   if (!q) return true;
   const fields =
-    'title' in item
-      ? [item.title, item.id, item.hazard_type]
-      : [item.name, item.id, item.status];
+    'title' in item ? [item.title, item.id, item.danger_type] : [item.name, item.id, item.status];
   return fields.some((f) => f.toLowerCase().includes(q));
 }

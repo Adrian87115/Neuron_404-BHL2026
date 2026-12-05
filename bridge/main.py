@@ -7,10 +7,15 @@ Data comes in two ways, and both end up in the same SQLite database:
                                                                 +--> SQLite --> dashboard
     Unity / agent  --- file drop --->  dropzone/*.json  --------+
 
-Every snapshot is placed on the SIMULATION timeline (see Step 2).
+The AI agent sends one unified "mission" payload (see mission.py); the bridge
+splits it into the events, drones, ai_stream and resources channels.
+Every snapshot is placed on the SIMULATION timeline (see Step 3).
+
+Drone photos are served from a folder chosen at start-up (--photos-dir or
+PHOTOS_DIR, default ./photos) at http://127.0.0.1:8000/photos/...
 
 Run from the bridge/ folder:
-    python main.py
+    python main.py [--photos-dir /absolute/path/to/photos]
 Then open:
     http://127.0.0.1:8000/api/state
 
@@ -33,9 +38,11 @@ from typing import Literal
 import uvicorn
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 import db
+import mission as mission_contract
 
 logging.basicConfig(
     level=logging.INFO,
@@ -44,7 +51,8 @@ logging.basicConfig(
 )
 log = logging.getLogger("bridge")
 
-DROPZONE = Path(__file__).resolve().parent / "dropzone"
+BRIDGE_DIR = Path(__file__).resolve().parent
+DROPZONE = BRIDGE_DIR / "dropzone"
 POLL_SECONDS = 1.0
 MAX_ROWS = 500  # upper limit for one history or actions request
 CLOCK_FILE_NAME = "clock.json"  # in the dropzone: {"sim_timestamp": 123.4}
@@ -55,7 +63,21 @@ EXPECTED_TYPE = {
     "drones": list,
     "ai_stream": dict,
     "resources": dict,
+    "mission": dict,  # unified agent payload, split into the four channels above
 }
+
+# The channels the dashboard reads. "mission" is stored only as raw history.
+DATA_CHANNELS = tuple(channel for channel in db.CHANNELS if channel != "mission")
+
+
+def resolve_photos_dir(value=None):
+    """--photos-dir / PHOTOS_DIR as an absolute path; default: photos/ next to this file."""
+    if not value:
+        return BRIDGE_DIR / "photos"
+    return Path(value).expanduser().resolve()
+
+
+PHOTOS_DIR = resolve_photos_dir(os.environ.get("PHOTOS_DIR"))
 
 
 # ===========================================================================
@@ -131,7 +153,7 @@ def _atomic_write(target, payload):
 #
 # Which time does a snapshot get?
 #   1. ?sim_timestamp= on the POST
-#   2. else a "sim_timestamp" field in the payload
+#   2. else a "sim_timestamp" field in the payload ("sim_time" for a mission)
 #   3. else the shared clock
 #   4. else 0, if no simulation time has been received yet
 #
@@ -142,20 +164,21 @@ def _atomic_write(target, payload):
 # ===========================================================================
 
 _sim_time = None    # latest known simulation time, None until one arrives
+_sim_label = None   # the original string of that time (e.g. ISO-8601), if any
 _clock_seen = None  # content of clock.json already handled
 
 
 def as_sim_time(value):
-    """Return value as a float if it is a usable time, otherwise None."""
-    # bool is a subclass of int in Python, so exclude it explicitly.
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return float(value) if math.isfinite(value) else None
+    """
+    Return value as a float if it is a usable time, otherwise None.
+    Numbers pass through; ISO-8601 strings become Unix seconds.
+    """
+    return mission_contract.parse_sim_time(value)[0]
 
 
-def _use_clock(value):
+def _use_clock(value, label=None):
     """Change the shared clock in memory. Caller holds the lock."""
-    global _sim_time
+    global _sim_time, _sim_label
     if _sim_time is not None and value < _sim_time:
         log.warning(
             "[clock] simulation time went back (%s -> %s). For a new run, reset "
@@ -163,6 +186,7 @@ def _use_clock(value):
             _sim_time, value,
         )
     _sim_time = value
+    _sim_label = label
 
 
 def _refresh_clock():
@@ -178,33 +202,39 @@ def _refresh_clock():
     _clock_seen = raw
 
     try:
-        value = as_sim_time(json.loads(raw.decode("utf-8-sig"))["sim_timestamp"])
-    except (ValueError, KeyError, TypeError, OverflowError):
+        content = json.loads(raw.decode("utf-8-sig"))
+        value, label = mission_contract.parse_sim_time(content["sim_timestamp"])
+        if isinstance(content.get("sim_time"), str):
+            label = content["sim_time"]
+    except (ValueError, KeyError, TypeError, OverflowError, AttributeError):
         value = None
 
     if value is None:
-        log.warning('[clock] ignored clock.json, expected {"sim_timestamp": number}')
+        log.warning('[clock] ignored clock.json, expected {"sim_timestamp": number or ISO-8601}')
         return
-    _use_clock(value)
+    _use_clock(value, label)
 
 
-def _set_clock(value):
+def _set_clock(value, label=None):
     """Set the clock and save it, so it survives a restart. Caller holds the lock."""
     global _clock_seen
-    _use_clock(value)
-    data = _atomic_write(DROPZONE / CLOCK_FILE_NAME, {"sim_timestamp": value})
+    _use_clock(value, label)
+    content = {"sim_timestamp": value}
+    if label is not None:
+        content["sim_time"] = label
+    data = _atomic_write(DROPZONE / CLOCK_FILE_NAME, content)
     if data is not None:
         _clock_seen = data
     return data is not None
 
 
-def _save_snapshot(channel, payload, explicit_time=None):
+def _save_snapshot(channel, payload, explicit_time=None, label=None):
     """Stamp a payload with simulation time and store it. Caller holds the lock."""
     _refresh_clock()  # pick up a clock.json written just before this data
 
     own_time = explicit_time
     if own_time is None and isinstance(payload, dict):
-        own_time = as_sim_time(payload.get("sim_timestamp"))
+        own_time, label = mission_contract.parse_sim_time(payload.get("sim_timestamp"))
 
     if own_time is not None:
         stamp = own_time
@@ -214,16 +244,24 @@ def _save_snapshot(channel, payload, explicit_time=None):
     result = db.save_channel(channel, payload, stamp)
 
     if own_time is not None and (_sim_time is None or own_time > _sim_time):
-        _set_clock(own_time)
+        _set_clock(own_time, label)
     return result
 
 
 def set_clock_from_http(value):
+    seconds, label = mission_contract.parse_sim_time(value)
+    if seconds is None:
+        raise ValueError("sim_timestamp must be a finite number or an ISO-8601 string")
     with _ingest_lock:
         _refresh_clock()
-        synced = _set_clock(value)
-    log.info("[clock] set to %s over HTTP", value)
-    return {"sim_time": value, "file_synced": synced}
+        synced = _set_clock(seconds, label)
+    log.info("[clock] set to %s over HTTP", label or seconds)
+    return {"sim_time": seconds, "sim_time_iso": label, "file_synced": synced}
+
+
+def current_sim_label():
+    """The clock as text for display: the original string, or ISO for Unix-like times."""
+    return _sim_label or mission_contract.iso_from_seconds(_sim_time)
 
 
 # ===========================================================================
@@ -243,16 +281,52 @@ def _write_dropzone_file(channel, payload):
     return True
 
 
+def _store_mission(payload, explicit_time=None):
+    """
+    Split a unified mission payload into the four channels and store them all
+    at the mission's simulation time. The raw mission is kept as history too.
+    Each derived channel is mirrored to its dropzone file, so a restart does not
+    re-read an older events.json over it. Caller holds the lock.
+    """
+    seconds, label, channels = mission_contract.normalize_mission(payload, PHOTOS_DIR)
+    if explicit_time is not None:
+        seconds, label = explicit_time, None
+
+    result = _save_snapshot("mission", payload, seconds, label)
+    stamp = result["sim_timestamp"]
+    result["sim_time_iso"] = label
+    result["channels"] = {}
+    for channel, data in channels.items():
+        saved = _save_snapshot(channel, data, stamp)
+        saved["file_synced"] = _write_dropzone_file(channel, data)
+        result["channels"][channel] = saved
+    return result
+
+
+def _store(channel, payload, explicit_time=None):
+    """Store one payload of any channel. Caller holds the lock."""
+    if channel == "mission":
+        return _store_mission(payload, explicit_time)
+    return _save_snapshot(channel, payload, explicit_time)
+
+
+def _describe(channel, result):
+    if channel != "mission":
+        return f"snapshot #{result['snapshot_id']}"
+    parts = ", ".join(result["channels"]) or "no sections"
+    return f"snapshot #{result['snapshot_id']} ({parts})"
+
+
 def ingest_from_http(channel, raw, sim_timestamp=None):
     """Handle one POSTed body: validate, store, then mirror to the dropzone."""
     payload = parse_payload(channel, raw)
 
     with _ingest_lock:
         # Database first: if the payload cannot be stored, the file stays as is.
-        result = _save_snapshot(channel, payload, sim_timestamp)
+        result = _store(channel, payload, sim_timestamp)
         result["file_synced"] = _write_dropzone_file(channel, payload)
 
-    log.info("[http] %-9s saved as snapshot #%s", channel, result["snapshot_id"])
+    log.info("[http] %-9s saved as %s", channel, _describe(channel, result))
     return {"channel": channel, **result}
 
 
@@ -286,7 +360,7 @@ def check_file(channel):
                     _last_seen[channel] = raw
                     return
 
-            result = _save_snapshot(channel, payload)
+            result = _store(channel, payload)
         except ValueError as exc:
             log.warning("[file] ignored %s (last good state kept): %s", path.name, exc)
             _last_seen[channel] = raw  # warn once, retry when the file changes
@@ -295,18 +369,19 @@ def check_file(channel):
         # Marked only after a successful save, so database errors are retried.
         _last_seen[channel] = raw
 
-    log.info("[file] %-9s saved as snapshot #%s", channel, result["snapshot_id"])
+    log.info("[file] %-9s saved as %s", channel, _describe(channel, result))
 
 
 def scan_dropzone():
-    """Check the clock and all four files. One failure does not stop the others."""
+    """Check the clock and every channel file. One failure does not stop the others."""
     try:
         with _ingest_lock:
             _refresh_clock()  # also updates the clock when no data has changed
     except Exception:
         log.exception("[clock] unexpected error")
 
-    for channel in db.CHANNELS:
+    # mission.json first: it rewrites the four channel files it contains.
+    for channel in ("mission", *DATA_CHANNELS):
         try:
             check_file(channel)
         except Exception:
@@ -328,6 +403,8 @@ async def watch_dropzone():
 @asynccontextmanager
 async def lifespan(app):
     DROPZONE.mkdir(parents=True, exist_ok=True)
+    PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
+    log.info("Serving photos from %s at /photos", PHOTOS_DIR)
     db.init_db()
     scan_dropzone()  # pick up existing files before serving the first request
     watcher = asyncio.create_task(watch_dropzone())
@@ -362,6 +439,20 @@ app.add_middleware(
 )
 
 
+def configure_photos(directory):
+    """
+    Serve `directory` at /photos (replacing an earlier mount). The folder is
+    created at start-up, so a fresh machine needs no manual setup.
+    """
+    global PHOTOS_DIR
+    PHOTOS_DIR = Path(directory)
+    app.router.routes[:] = [r for r in app.router.routes if getattr(r, "name", None) != "photos"]
+    app.mount("/photos", StaticFiles(directory=PHOTOS_DIR, check_dir=False), name="photos")
+
+
+configure_photos(PHOTOS_DIR)
+
+
 def require_channel(channel):
     if channel not in db.CHANNELS:
         raise HTTPException(
@@ -389,14 +480,15 @@ async def ingest(channel: str, request: Request, sim_timestamp: float | None = N
 
 
 class ClockUpdate(BaseModel):
-    sim_timestamp: float
+    sim_timestamp: float | str  # a number, or an ISO-8601 string
 
 
 @app.post("/api/clock")
 def update_clock(update: ClockUpdate):
-    if not math.isfinite(update.sim_timestamp):
-        raise HTTPException(400, "sim_timestamp must be a finite number")
-    return set_clock_from_http(update.sim_timestamp)
+    try:
+        return set_clock_from_http(update.sim_timestamp)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
 
 
 # ===========================================================================
@@ -407,7 +499,16 @@ def update_clock(update: ClockUpdate):
 
 @app.get("/api/state")
 def read_state():
-    return {**db.get_all_latest(), "sim_time": _sim_time, "server_time": time.time()}
+    state = db.get_all_latest()
+    state.pop("mission", None)  # raw mission history: see /api/history/mission
+    return {
+        **state,
+        "ai_thinking": state["ai_stream"],  # the mission contract's name for ai_stream
+        "sim_time": _sim_time,
+        "sim_time_iso": current_sim_label(),
+        "photos_url": "/photos",
+        "server_time": time.time(),
+    }
 
 
 @app.get("/api/state/{channel}")
@@ -433,17 +534,21 @@ def read_history(
     return {"channel": channel, "count": len(snapshots), "snapshots": snapshots}
 
 
-def filter_events(events, discipline=None, min_freshness=None):
+def filter_events(events, discipline=None, min_freshness=None, danger_type=None):
     """
     Keep the events that match every filter given.
 
     Events with a missing or wrongly typed field do not match a filter on it.
     """
     wanted = discipline.strip().lower() if discipline else None
+    wanted_type = danger_type.strip().lower() if danger_type else None
     matches = []
 
     for event in events:
         if not isinstance(event, dict):
+            continue
+
+        if wanted_type and str(event.get("danger_type", "")).lower() != wanted_type:
             continue
 
         if wanted:
@@ -467,13 +572,15 @@ def filter_events(events, discipline=None, min_freshness=None):
 def query_events(
     discipline: str | None = None,
     min_freshness: float | None = Query(None, ge=0, le=100),
+    danger_type: str | None = None,
 ):
     latest = db.get_latest("events")
     events = latest["payload"] if latest else []
-    matches = filter_events(events, discipline, min_freshness)
+    matches = filter_events(events, discipline, min_freshness, danger_type)
 
     return {
-        "filters": {"discipline": discipline, "min_freshness": min_freshness},
+        "filters": {"discipline": discipline, "min_freshness": min_freshness,
+                    "danger_type": danger_type},
         "count": len(matches),
         "events": matches,
     }
@@ -533,8 +640,11 @@ def main():
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--access-log", action="store_true",
                         help="also print one line per HTTP request")
+    parser.add_argument("--photos-dir", default=os.environ.get("PHOTOS_DIR"),
+                        help="folder served at /photos (default: PHOTOS_DIR, else ./photos)")
     args = parser.parse_args()
 
+    configure_photos(resolve_photos_dir(args.photos_dir))
     uvicorn.run(app, host=args.host, port=args.port, access_log=args.access_log)
 
 
