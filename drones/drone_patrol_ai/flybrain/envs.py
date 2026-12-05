@@ -215,6 +215,15 @@ class UnityPatrolEnv:
     ``area_inset``), so the drones stay over the modelled city. ``alt`` in the
     observations, the expert and the reward is height above ground level (AGL).
 
+    Ground start (default): every episode begins on the ground at one launch pad (slots
+    found by Unity on open, flat street, ``spawnPoint`` in the scene). The drone has to
+    take off, climb to its patrol height and fly its route. An episode ends with the crash
+    penalty when the drone hits anything (buildings, cars, poles, the ground) or comes
+    within ``separation`` metres of another drone (both crash), or when it leaves the
+    city. The expert climbs straight up to ``takeoff_height`` (clear of the rooftops)
+    before it flies horizontally. ``ground_start=False`` restores the old start at
+    patrol height inside the area.
+
     Finds: when a drone flies into an EventObject's trigger volume, Unity sends that object's
     hdjpeg and six renders around it; they are in ``info["finds"]`` and, with ``capture_dir``,
     written to disk (``unity_bridge.save_find``). ``capture=False`` makes Unity skip them.
@@ -224,12 +233,13 @@ class UnityPatrolEnv:
 
     def __init__(self, file_name: str | None = None, n_envs: int = 8, port: int | None = None,
                  worker_id: int = 0, seed: int = 0, episode_s: float = 90.0, rate_hz: float = 20.0,
-                 camera: CameraConfig | None = None, alt_range: tuple[float, float] = (20.0, 40.0),
+                 camera: CameraConfig | None = None, alt_range: tuple[float, float] = (15.0, 30.0),
                  area_size: tuple[float, float] = (40.0, 120.0), area_inset: float = 20.0,
                  out_margin: float = 20.0, compass_dropout: float = 0.2, gps_like_noise_m: float = 1.0,
                  max_wind: float = 2.0, obstacles: int = 0, relight_every: int = 1200,
                  image_noise: float = 2.0, capture: bool = True, capture_dir: str | None = None,
-                 bridge=None, **bridge_kw):
+                 ground_start: bool = True, separation: float = 1.2, world_margin: float = 5.0,
+                 takeoff_height: float | None = None, bridge=None, **bridge_kw):
         from .unity_bridge import DEFAULT_PORT, UnityBridge
 
         self.n = n_envs
@@ -254,6 +264,22 @@ class UnityPatrolEnv:
         x0, x1, z0, z1 = self.bridge.bounds[:4]
         inset = min(area_inset, 0.25 * (x1 - x0), 0.25 * (z1 - z0))
         self.world = (z0 + inset, z1 - inset, x0 + inset, x1 - inset)  # north_min, north_max, east_min, east_max
+        self.city = (z0 - world_margin, z1 + world_margin, x0 - world_margin, x1 + world_margin)
+        self.ground_start, self.separation = ground_start, separation
+        self.radius = float(getattr(self.bridge, "collision_radius", 0.4))
+        info_u = getattr(self.bridge, "info", {}) or {}
+        ground_y = float(info_u.get("spawn_ground_y", self.bridge.bounds[4]))
+        slots = np.asarray(info_u.get("spawn_slots", []), float).reshape(-1, 2)
+        if len(slots) == 0:  # Unity scripts without spawn slots: a 3 m grid at the world centre
+            cx, cz = (x0 + x1) / 2, (z0 + z1) / 2
+            k = int(math.ceil(math.sqrt(2 * n_envs)))
+            g = (np.arange(k) - (k - 1) / 2) * 3.0
+            slots = np.array([(cx + a, cz + b) for a in g for b in g])
+        self.slots = slots  # (k, 2): x (east), z (north) on the ground
+        if takeoff_height is None:  # clear the tallest roof by 3 m
+            takeoff_height = max(5.0, self.bridge.bounds[5] - ground_y + 3.0)
+        self.takeoff_height = min(float(takeoff_height), float(min(alt_range)))
+        self.privileged_dim = PRIVILEGED_DIM + 4
 
         n = n_envs
         self.pos = np.zeros((n, 3))  # Unity world x (east), y (up), z (north)
@@ -274,6 +300,9 @@ class UnityPatrolEnv:
         self.wind = np.zeros((n, 2))  # north, east m/s
         self.gain = np.ones(n)
         self._start_agl = np.zeros(n)
+        self.airborne = np.zeros(n, bool)
+        self.launch = np.zeros((n, 2))  # launch slot x (east), z (north): the take-off expert holds it
+        self.crashes = {"collision": 0, "drone": 0, "out_of_area": 0}
         self.total_steps = 0
         self.t = 0.0
         self.capture_dir = capture_dir
@@ -306,6 +335,8 @@ class UnityPatrolEnv:
         goal = self.pos + np.stack([ve, u, vn], 1) * self.dt
         res = self.bridge.step(np.full(self.n, MOVE), self._poses(goal))
         self._take(res)
+        near_drone = self._too_close()
+        self.airborne |= self.agl >= self.takeoff_height
         self.steps += 1
         self.total_steps += 1
         self.t += self.dt
@@ -314,6 +345,7 @@ class UnityPatrolEnv:
         done = np.zeros(self.n, bool)
         reached = np.zeros(self.n, bool)
         crashed = np.zeros(self.n, bool)
+        reason = np.full(self.n, "", dtype=object)
         for i in range(self.n):
             x, _, z = self.pos[i]
             wp = self.routes[i][self.wp_idx[i]]
@@ -329,14 +361,23 @@ class UnityPatrolEnv:
             rew += REWARD["altitude"] * abs(wp.alt - self.agl[i])
             rew += REWARD["smooth"] * float(np.sum((action[i] - self.prev_action[i]) ** 2))
             rew += REWARD["target"] * res["new_targets"][i]
-            n0, n1, e0, e1 = self.area[i]
-            m = self.out_margin
-            if self.agl[i] < 2.0 or res["collided"][i]:
+            if self.ground_start:
+                n0, n1, e0, e1 = self.city
+                low = False                       # the ground is just another surface to avoid
+            else:
+                n0, n1, e0, e1 = self.area[i]
+                n0, n1, e0, e1 = n0 - self.out_margin, n1 + self.out_margin, e0 - self.out_margin, e1 + self.out_margin
+                low = self.agl[i] < 2.0
+            if res["collided"][i] or low or near_drone[i]:
                 rew += REWARD["crash"]
                 done[i] = crashed[i] = True
-            elif not (n0 - m < z < n1 + m and e0 - m < x < e1 + m):
+                reason[i] = "drone" if near_drone[i] and not (res["collided"][i] or low) else "collision"
+            elif not (n0 < z < n1 and e0 < x < e1):
                 rew += REWARD["out_of_area"]
                 done[i] = crashed[i] = True
+                reason[i] = "out_of_area"
+            if reason[i]:
+                self.crashes[reason[i]] += 1
             if self.steps[i] >= self.max_steps:
                 done[i] = True
             reward[i] = rew
@@ -349,7 +390,7 @@ class UnityPatrolEnv:
                 self._new_episode(i)
             self._place(done)
         obs, info = self._observe()
-        info.update(reset=done.copy(), waypoint_reached=reached, failed=crashed,
+        info.update(reset=done.copy(), waypoint_reached=reached, failed=crashed, crash_reason=reason,
                     targets_found=res["new_targets"].copy(), finds=self._pop_finds())
         return obs, reward, done, info
 
@@ -377,10 +418,37 @@ class UnityPatrolEnv:
             self.finds_total += 1
         return finds
 
+    def _too_close(self) -> np.ndarray:
+        """Drones closer than ``separation`` to another drone (both count as crashed)."""
+        if self.n < 2:
+            return np.zeros(self.n, bool)
+        d = np.linalg.norm(self.pos[:, None, :] - self.pos[None, :, :], axis=2)
+        np.fill_diagonal(d, np.inf)
+        return (d < self.separation).any(1)
+
+    def _choose_slots(self, which: np.ndarray) -> None:
+        """Put each drone in ``which`` on a launch-pad slot away from the other drones."""
+        occupied = [self.pos[j].copy() for j in range(self.n) if not which[j]]
+        ground_y = float(self.bridge.info.get("spawn_ground_y", self.bridge.bounds[4])) \
+            if hasattr(self.bridge, "info") else self.bridge.bounds[4]
+        for i in self.rng.permutation(np.nonzero(which)[0]):
+            cand = np.column_stack([self.slots[:, 0], np.full(len(self.slots), ground_y + 0.5), self.slots[:, 1]])
+            if occupied:
+                clear = np.linalg.norm(cand[:, None, :] - np.array(occupied)[None], axis=2).min(1)
+            else:
+                clear = np.full(len(cand), np.inf)
+            free = np.nonzero(clear > 2.5)[0]
+            k = int(self.rng.choice(free)) if len(free) else int(np.argmax(clear))
+            self.pos[i] = cand[k]
+            self.launch[i] = cand[k, [0, 2]]
+            occupied.append(cand[k])
+
     def _place(self, which: np.ndarray) -> None:
         """Teleport the drones in ``which`` to their new start (height above the surface)."""
         from .unity_bridge import HOLD, PLACE_AGL
 
+        if self.ground_start:
+            self._choose_slots(which)
         modes = np.where(which, PLACE_AGL, HOLD)
         poses = self._poses(self.pos)
         poses[which, 1] = self._start_agl[which]
@@ -402,9 +470,13 @@ class UnityPatrolEnv:
         route = lawnmower_route(n0, n0 + size_n, e0, e0 + size_e, alt, self.camera, 0.3)
         k = int(rng.integers(len(route)))
         self.routes[i] = route[k:] + route[:k]
-        self._start_agl[i] = max(5.0, alt + float(rng.normal(0, 3)))
-        self.pos[i, 0] = rng.uniform(e0, e0 + size_e)
-        self.pos[i, 2] = rng.uniform(n0, n0 + size_n)
+        if self.ground_start:                     # on the launch pad, just clear of the ground
+            self._start_agl[i] = self.radius + 0.15  # (position chosen in _place)
+        else:
+            self._start_agl[i] = max(5.0, alt + float(rng.normal(0, 3)))
+            self.pos[i, 0] = rng.uniform(e0, e0 + size_e)
+            self.pos[i, 2] = rng.uniform(n0, n0 + size_n)
+        self.airborne[i] = not self.ground_start
         self.heading[i] = rng.uniform(-math.pi, math.pi)
         self.vel[i] = 0
         self.wp_idx[i] = 0
@@ -457,17 +529,44 @@ class UnityPatrolEnv:
         obs["goal_dist"] = np.hypot(we - ee, wn - en)
 
         info = {"expert_action": np.zeros((n, 4)), "ego_target": np.zeros((n, 4)),
-                "privileged": np.zeros((n, PRIVILEGED_DIM))}
+                "privileged": np.zeros((n, self.privileged_dim))}
+        rel = self.pos[None, :, :] - self.pos[:, None, :]   # rel[i, j] = drone j seen from drone i
+        dist = np.linalg.norm(rel, axis=2)
+        np.fill_diagonal(dist, np.inf)
         for i, wp in enumerate(wps):
             north, east, agl, hd = self.pos[i, 2], self.pos[i, 0], self.agl[i], self.heading[i]
             nav = NavState(self.t, north, east, agl, hd, np.eye(4))
             sp = self.follower.compute(nav, wp, self.patrol_cfg.speed)
-            info["expert_action"][i] = np.clip(sp.as_array() / ACTION_SCALE, -1, 1)
+            expert = np.clip(sp.as_array() / ACTION_SCALE, -1, 1)
+            if not self.airborne[i]:              # take-off: straight up over the launch slot (against
+                dn, de = self.launch[i, 1] - north, self.launch[i, 0] - east   # the wind), turning to the route
+                expert[0] = np.clip(0.8 * (dn * math.cos(hd) + de * math.sin(hd)) / ACTION_SCALE[0], -1, 1)
+                expert[1] = np.clip(0.8 * (-dn * math.sin(hd) + de * math.cos(hd)) / ACTION_SCALE[1], -1, 1)
+                expert[2] = 1.0
+            close = [j for j in np.nonzero(dist[i] < 6.0)[0]     # (two drones still climbing from
+                     if self.airborne[i] or self.airborne[j] or dist[i, j] < 2.5]  # their slots: no need)
+            if len(close):                        # keep clear of other drones: push away from each
+                away = np.zeros(3)                 # one closer than 6 m (east, up, north, m/s)
+                for j in close:
+                    d = rel[j, i]                  # from drone j to drone i
+                    if abs(d[1]) < 0.3:            # level: the lower index climbs, the other sinks
+                        d = d + np.array([0.0, 0.3 if i < j else -0.3, 0.0])
+                    away += 1.5 * (6.0 - dist[i, j]) * d / max(np.linalg.norm(d), 1e-6)
+                if agl < 2.0:                       # never push into the ground
+                    away[1] = max(away[1], 0.0)
+                expert[0] = np.clip(expert[0] + (away[2] * math.cos(hd) + away[0] * math.sin(hd)) / ACTION_SCALE[0], -1, 1)
+                expert[1] = np.clip(expert[1] + (-away[2] * math.sin(hd) + away[0] * math.cos(hd)) / ACTION_SCALE[1], -1, 1)
+                expert[2] = np.clip(expert[2] + away[1] / ACTION_SCALE[2], -1, 1)
+            info["expert_action"][i] = expert
             h = max(agl, 2.0)
             v = self.vel[i]
             info["ego_target"][i] = (v[0] / h, v[1] / h, v[2] / h, v[3])
+            j = int(np.argmin(dist[i])) if n > 1 else -1
+            near = np.zeros(4)
+            if j >= 0 and dist[i, j] < 10.0:      # nearest other drone (critic only): east, up, north, closeness
+                near = np.array([*(rel[i, j] / 10.0), 1.0 - dist[i, j] / 10.0])
             info["privileged"][i] = (math.sin(hd), math.cos(hd), (wp.north - north) / 50,
-                                     (wp.east - east) / 50, (wp.alt - agl) / 10, *(v[:3] / 10))
+                                     (wp.east - east) / 50, (wp.alt - agl) / 10, *(v[:3] / 10), *near)
         return obs, info
 
 

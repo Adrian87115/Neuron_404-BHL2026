@@ -67,6 +67,16 @@ public class DroneTrainingBridge : MonoBehaviour
     public Color droneColor = new Color(0.95f, 0.35f, 0.1f);
     [Tooltip("Render all drone cameras into one texture and read it back once per step (faster). Turn off if images look wrong.")]
     public bool atlasReadback = true;
+    [Tooltip("Drone cameras show the other drones, so the brain can learn to keep clear of them.")]
+    public bool dronesSeeEachOther = true;
+
+    [Header("Launch pad (every episode starts here, on the ground)")]
+    [Tooltip("Where the drones take off. If empty: the object named Spawn Point Name, else the centre of the city. " +
+             "The nearest open, flat street area big enough for all drones is used.")]
+    public Transform spawnPoint;
+    public string spawnPointName = "Searcher";
+    [Tooltip("Distance between the drones' start slots (m).")]
+    public float spawnSpacing = 3f;
 
     [Header("Finds (EventObject -> Searcher -> Python)")]
     [Tooltip("Give every name-matched target without an EventObject one (with no hdjpeg), so drones can find it.")]
@@ -154,6 +164,8 @@ public class DroneTrainingBridge : MonoBehaviour
         public string scene;
         public float[] bounds;                      // xmin, xmax, zmin, zmax, ymin, ymax
         public int n_agents, width, height, n_targets;
+        public float[] spawn_slots;                 // launch pad: x, z of each start slot on the ground
+        public float spawn_ground_y;                // ground height of the launch pad
     }
 
     [Serializable]
@@ -181,6 +193,9 @@ public class DroneTrainingBridge : MonoBehaviour
 
     Bounds worldBounds;
     readonly List<Vector3> targets = new List<Vector3>();
+    readonly List<Vector2> spawnSlots = new List<Vector2>();   // x, z
+    float spawnGroundY;
+    Vector2 spawnCentre;
     Transform obstacleRoot;
     readonly List<GameObject> obstacles = new List<GameObject>();
     int queryMask;
@@ -236,8 +251,12 @@ public class DroneTrainingBridge : MonoBehaviour
             stepsAtLastRate = stepsServed;
             rateTime = Time.unscaledTime;
         }
-        if (client != null)
-            status = $"Training with Python: {drones.Count} drones, {stepsServed} steps, {stepsPerSecond:0} steps/s";
+        if (client != null && drones.Count > 0)
+        {
+            Drone f = drones[Mathf.Clamp(followAgent, 0, drones.Count - 1)];
+            status = $"Training with Python: {drones.Count} drones, {stepsServed} steps, {stepsPerSecond:0} steps/s" +
+                     $" | drone {f.index}: {HeightAboveGround(f.t.position):0.0} m above ground";
+        }
     }
 
     void LateUpdate()
@@ -561,12 +580,12 @@ public class DroneTrainingBridge : MonoBehaviour
         cfg = c;
         DestroyDrones();
         CreateRenderTargets(c.n_agents);
-        Vector3 centre = worldBounds.center;
+        FindSpawnSlots(Mathf.Max(2 * c.n_agents, 9));
         for (int i = 0; i < c.n_agents; i++)
-        {
-            Drone d = CreateDrone(i);
-            d.t.position = new Vector3(centre.x, SurfaceHeight(centre.x, centre.z) + 30f, centre.z);
-        }
+            PutOnPad(CreateDrone(i), i);
+        Physics.SyncTransforms();
+        var slots = new float[2 * spawnSlots.Count];
+        for (int k = 0; k < spawnSlots.Count; k++) { slots[2 * k] = spawnSlots[k].x; slots[2 * k + 1] = spawnSlots[k].y; }
         Vector3 mn = worldBounds.min, mx = worldBounds.max;
         var info = new Info
         {
@@ -575,6 +594,7 @@ public class DroneTrainingBridge : MonoBehaviour
             scene = gameObject.scene.name,
             bounds = new[] { mn.x, mx.x, mn.z, mx.z, mn.y, mx.y },
             n_agents = c.n_agents, width = c.width, height = c.height, n_targets = targets.Count,
+            spawn_slots = slots, spawn_ground_y = spawnGroundY,
         };
         return JsonUtility.ToJson(info);
     }
@@ -594,7 +614,7 @@ public class DroneTrainingBridge : MonoBehaviour
             for (int k = 0; k + 3 < m.obstacles.Length; k += 4)
             {
                 float x = m.obstacles[k], z = m.obstacles[k + 1], h = m.obstacles[k + 2], r = m.obstacles[k + 3];
-                bool nearDrone = false;
+                bool nearDrone = (spawnCentre - new Vector2(x, z)).magnitude < m.keep_clear + r;   // keep the pad free
                 foreach (Drone d in drones)
                     nearDrone |= new Vector2(d.t.position.x - x, d.t.position.z - z).magnitude < m.keep_clear + r;
                 if (nearDrone) continue;
@@ -701,6 +721,109 @@ public class DroneTrainingBridge : MonoBehaviour
         return collided;
     }
 
+    // ------------------------------------------------------------ launch pad
+    void FindSpawnSlots(int k)
+    {
+        // Start slots on open, flat ground: spawnSlots (x, z), spawnSpacing apart, nearest the spawn point.
+        spawnSlots.Clear();
+        Transform sp = spawnPoint;
+        if (sp == null && !string.IsNullOrEmpty(spawnPointName))
+        {
+            GameObject go = GameObject.Find(spawnPointName);
+            if (go != null && go.layer != droneLayer) sp = go.transform;
+        }
+        Vector3 mn = worldBounds.min, mx = worldBounds.max;
+        Vector2 hint = sp != null ? new Vector2(sp.position.x, sp.position.z) : new Vector2(worldBounds.center.x, worldBounds.center.z);
+        float r = cfg != null ? cfg.collision_radius : 0.4f;
+
+        // street level: a low percentile of the surface heights over the city
+        var heights = new List<float>();
+        for (int a = 0; a < 24; a++)
+            for (int b = 0; b < 24; b++)
+                heights.Add(SurfaceHeight(Mathf.Lerp(mn.x, mx.x, (a + 0.5f) / 24f), Mathf.Lerp(mn.z, mx.z, (b + 0.5f) / 24f)));
+        heights.Sort();
+        float street = heights[heights.Count / 10];
+
+        // keep out of the targets' detection columns, so a start is never a find
+        var keepOut = new List<Vector3>();   // x, z, radius
+        foreach (EventObject e in FindObjectsByType<EventObject>(FindObjectsSortMode.None))
+            if (e.DetectionRadius > 0f)
+                keepOut.Add(new Vector3(e.transform.position.x, e.transform.position.z, e.DetectionRadius + 1f));
+
+        var centres = new List<Vector2>();
+        float inset = Mathf.Min(10f, 0.25f * worldBounds.size.x, 0.25f * worldBounds.size.z);
+        for (float x = mn.x + inset; x <= mx.x - inset; x += 4f)
+            for (float z = mn.z + inset; z <= mx.z - inset; z += 4f)
+                centres.Add(new Vector2(x, z));
+        centres.Sort((p, q) => (p - hint).sqrMagnitude.CompareTo((q - hint).sqrMagnitude));
+        if (sp != null) centres.Insert(0, hint);
+
+        int m = Mathf.CeilToInt(Mathf.Sqrt(k)) + 2;
+        var offsets = new List<Vector2>();
+        for (int a = -m; a <= m; a++)
+            for (int b = -m; b <= m; b++)
+                offsets.Add(new Vector2(a, b) * spawnSpacing);
+        offsets.Sort((p, q) =>
+        {
+            int c = p.sqrMagnitude.CompareTo(q.sqrMagnitude);
+            return c != 0 ? c : (p.x != q.x ? p.x.CompareTo(q.x) : p.y.CompareTo(q.y));
+        });
+
+        var best = new List<Vector2>();
+        float bestY = street;
+        Vector2 bestCentre = hint;
+        int tried = 0;
+        foreach (Vector2 c in centres)
+        {
+            if (++tried > 600) break;
+            float hc = SurfaceHeight(c.x, c.y);
+            if (hc > street + 0.5f) continue;                      // a roof, a car, a tree
+            bool inColumn = false;
+            foreach (Vector3 ko in keepOut)
+                inColumn |= (new Vector2(ko.x, ko.y) - c).magnitude < ko.z;
+            if (inColumn) continue;
+            var slots = new List<Vector2>();
+            foreach (Vector2 o in offsets)
+            {
+                Vector2 s = c + o;
+                if (s.x < mn.x + 2f || s.x > mx.x - 2f || s.y < mn.z + 2f || s.y > mx.z - 2f) continue;
+                float h = SurfaceHeight(s.x, s.y);                 // the top surface: open sky above
+                if (Mathf.Abs(h - hc) > 0.3f) continue;            // same level as the pad centre
+                bool blocked = false;
+                foreach (Vector3 ko in keepOut)
+                    blocked |= (new Vector2(ko.x, ko.y) - s).magnitude < ko.z;
+                // nothing within ~1.2 m between 0.4 m and 2.8 m above the ground (cars, poles, walls)
+                blocked = blocked || Physics.CheckSphere(new Vector3(s.x, h + 1.6f, s.y), r + 0.8f, queryMask, QueryTriggerInteraction.Ignore);
+                if (blocked) continue;
+                slots.Add(s);
+                if (slots.Count == k) break;
+            }
+            if (slots.Count > best.Count) { best = slots; bestY = hc; bestCentre = c; }
+            if (best.Count == k) break;
+        }
+        if (best.Count == 0)
+        {
+            Debug.LogWarning("[DroneTrainingBridge] no open, flat ground found for the launch pad; starting at the spawn point");
+            for (int i = 0; i < k; i++) best.Add(hint + offsets[i]);
+            bestY = SurfaceHeight(hint.x, hint.y);
+        }
+        else if (best.Count < k)
+            Debug.LogWarning($"[DroneTrainingBridge] launch pad has only {best.Count} of {k} free slots; lower spawnSpacing or move spawnPoint");
+        spawnSlots.AddRange(best);
+        spawnGroundY = bestY;
+        spawnCentre = bestCentre;
+        Debug.Log($"[DroneTrainingBridge] launch pad at ({bestCentre.x:0.0}, {bestY:0.00}, {bestCentre.y:0.0}) " +
+                  $"with {best.Count} slots, {spawnSpacing:0.#} m apart" + (sp != null ? $", near '{sp.name}'" : ""));
+    }
+
+    void PutOnPad(Drone d, int i)
+    {
+        Vector2 s = spawnSlots[i % spawnSlots.Count];
+        float r = cfg != null ? cfg.collision_radius : 0.4f;
+        d.t.position = new Vector3(s.x, SurfaceHeight(s.x, s.y) + r + 0.15f, s.y);
+        d.t.rotation = Quaternion.identity;
+    }
+
     float SurfaceHeight(float x, float z)
     {
         var from = new Vector3(x, worldBounds.max.y + 200f, z);
@@ -774,7 +897,8 @@ public class DroneTrainingBridge : MonoBehaviour
         cam.fieldOfView = cfg.fov_v_deg;                                  // vertical, = BrainConfig.crop_fov_deg
         cam.nearClipPlane = 0.3f;
         cam.farClipPlane = 3000f;
-        cam.cullingMask = ~(1 << droneLayer);
+        // the camera hangs below the body, so it never sees its own drone, only the others
+        cam.cullingMask = dronesSeeEachOther ? ~0 : ~(1 << droneLayer);
         cam.allowMSAA = false;
         cam.allowHDR = false;
         cam.targetTexture = atlas;
@@ -1058,9 +1182,8 @@ public class DroneTrainingBridge : MonoBehaviour
         {
             cfg = new Config();
             CreateRenderTargets(1);
-            Drone nd = CreateDrone(0);
-            Vector3 c = worldBounds.center;
-            nd.t.position = new Vector3(c.x, SurfaceHeight(c.x, c.z) + 30f, c.z);
+            FindSpawnSlots(9);
+            PutOnPad(CreateDrone(0), 0);
             idleVelocity = Vector4.zero;
         }
         Drone d = drones[0];

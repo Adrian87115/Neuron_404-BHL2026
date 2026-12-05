@@ -16,7 +16,8 @@ talk over a plain TCP socket. **ML-Agents is not used**: no Unity package, no
 ```
 
 Unity is the 3-D world: it renders each drone's downward camera, measures height above
-whatever is below it (street, roof, car, like a rangefinder) and detects collisions.
+whatever is below it (street, roof, car, like a rangefinder), detects collisions and finds
+the launch pad where every episode starts.
 Everything else runs in Python, with the same code as the Python simulator (`PySimPatrolEnv`).
 So both backends train exactly the same task, and the reward constants live in one place
 (`REWARD` in `flybrain/envs.py`).
@@ -28,10 +29,11 @@ So both backends train exactly the same task, and the reward constants live in o
 2. Open `Assets/Scenes/SampleScene`. It already contains a **`DroneTraining`** object with
    the `DroneTrainingBridge` component. For another scene, use
    *Tools → Drone Training → Add Training Bridge To Open Scene*.
-3. Press **Play** without Python running. One drone appears above the city. Fly it with
-   **W/S** (forward/back), **A/D** (sideways), **R/F** (up/down) and **Q/E** (yaw). The top-left
-   corner shows its camera, which is exactly what the brain sees. Check that the
-   height-above-ground readout changes over roofs: then the colliders are in place.
+3. Press **Play** without Python running. One drone appears on the ground at the launch pad
+   (section 4). Fly it with **W/S** (forward/back), **A/D** (sideways), **R/F** (up/down) and
+   **Q/E** (yaw): press **R** to take off. The top-left corner shows its camera, which is exactly
+   what the brain sees. Check that the height-above-ground readout changes over roofs: then the
+   colliders are in place.
 
 Already set in the project: the city FBX imports with colliders (`addColliders: 1`), and
 *Run In Background* is on. The bridge adds MeshColliders to any remaining collider-less
@@ -46,18 +48,21 @@ python -m flybrain.train vision  --env unity --init checkpoints/vision_synthetic
 ```
 
 Python prints `waiting for the Unity Editor on port 5150 ... press Play`. Press Play: the
-drones appear (8 by default, `--n-envs`), Python starts flying them and the Main Camera
-follows drone 0. The remaining stages work the same way:
+drones appear on the launch pad (8 by default, `--n-envs`), Python starts flying them and the
+Main Camera follows drone 0. The remaining stages work the same way:
 
 ```bash
-python -m flybrain.train imitate  --env unity --init checkpoints/vision_unity.pt  --iters 60   --out checkpoints/imitate_unity.pt
+python -m flybrain.train imitate  --env unity --init checkpoints/vision_unity.pt  --iters 120  --out checkpoints/imitate_unity.pt
 python -m flybrain.train ppo      --env unity --init checkpoints/imitate_unity.pt --iters 2000 --obstacles 15 --out checkpoints/ppo_unity.pt
 python -m flybrain.train evaluate --env unity --init checkpoints/ppo_unity.pt
 python -m flybrain.train watch    --env unity --init checkpoints/ppo_unity.pt      # just fly; finds -> ./captures
 ```
 
 Stage 0 (`vision-synthetic`) needs no simulator. The existing `checkpoints/*.pt` were
-trained in the Python simulator and are good starting points.
+trained in the Python simulator, where drones start in the air. They are good starting
+points for the vision stages, but they have never taken off, so run `imitate` in Unity before
+`ppo`: the expert shows the brain how to take off, climb and keep clear of the other drones,
+and PPO then improves on it.
 
 The Editor is convenient but slower than a build: it answers Python for at most
 `frameBudgetMs` (50 ms) per rendered frame, then draws the Game view.
@@ -80,15 +85,59 @@ quits when training ends. On macOS pass the binary inside the bundle
 install xvfb`). Do **not** use `-nographics`: the cameras must render. For several runs at
 once, give each a different `--unity-port`.
 
-## 4. What Python randomises (domain randomisation)
+## 4. Launch pad, take-off and collisions
 
-Per episode and drone: patrol area (inside the city, at least 20 m from its edges), patrol
-height (20–40 m above ground), start pose, wind, velocity-sensor bias, scale error and noise,
-gyro bias, compass noise and drop-out (20 % of episodes), position-estimate noise, image
-gain and pixel noise.
+**Every episode starts on the ground, at one launch pad.** At start-up the bridge looks for
+open, flat street next to the **spawn point** and lays out start slots `spawnSpacing` (3 m)
+apart, twice as many as there are drones:
+
+* Spawn point: the `spawnPoint` transform on the bridge if set; otherwise the scene object
+  named `spawnPointName` (default `Searcher`, the drone already placed in `SampleScene`);
+  otherwise the centre of the city. To move the pad, drop an empty GameObject where you want
+  it and assign it to *Spawn Point*.
+* A slot is used only if it is on street level (not a roof, car or tree), level with the pad
+  centre, has open sky above it, has nothing within about 1.2 m around it (cars, poles, walls),
+  and lies outside every target's detection column (so a start is never a find).
+* The Console logs where the pad is: `launch pad at (x, y, z) with 16 slots, 3 m apart`.
+
+At the start of each episode Python puts the drone on a free slot, at least 2.5 m from every
+other drone, 0.55 m above the ground (resting just clear of it). The drone must take off,
+climb to its patrol height (15–30 m above ground, `--patrol-alt`), fly to its patrol area and
+fly the route. **The episode ends with the crash penalty (−10)** when the drone:
+
+* hits anything: buildings, cars, poles, obstacles, or the ground (diving into the street is
+  a crash, like everything else);
+* comes closer than 1.2 m (`separation`) to another drone; both drones crash. Unity does not
+  report drone-drone contacts, so Python checks the distances between drone centres;
+* leaves the city (its bounds plus 5 m).
+
+So the brain learns to take off, avoid the environment and keep away from the other drones.
+Drone cameras show the other drones (`dronesSeeEachOther`), so a drone flying above another
+one sees it. The critic also gets the position of the nearest other drone (within 10 m), so
+PPO learns faster what makes a drone-drone crash. The brain itself sees only its own sensors.
+
+The expert used by `imitate` (and as the PPO baseline) climbs straight up over its slot,
+holding position against the wind, until it is 3 m above the tallest roof (`takeoff_height`),
+then flies the route. It steers away from any drone closer than 6 m: horizontally, and
+vertically when the two are level. It does not avoid poles (`--obstacles`).
+
+`watch` and `evaluate` print the crash counts by cause, e.g.
+`{'collision': 3, 'drone': 0, 'out_of_area': 1}` (also `env.crashes`, and per step in
+`info["crash_reason"]`).
+
+`--air-start` brings back the old start: in the air at patrol height, inside the patrol area,
+where a height under 2 m counts as a crash. Use it to fine-tune a brain trained in the Python
+simulator before it learns to take off.
+
+## 4b. What Python randomises (domain randomisation)
+
+Per episode and drone: launch slot, start heading, patrol area (inside the city, at least 20 m
+from its edges), patrol height (15–30 m above ground), wind, velocity-sensor bias, scale error
+and noise, gyro bias, compass noise and drop-out (20 % of episodes), position-estimate noise,
+image gain and pixel noise.
 Every 1200 steps, for the whole scene: sun intensity and direction, and with `--obstacles N`
 up to N random poles 5–45 m tall (taller than the patrol height, so the brain must learn to
-avoid them; the expert does not).
+avoid them; the expert does not). Poles are never placed on the launch pad.
 
 ## 5. Search targets and finds (hdjpeg + renders sent to Python)
 
@@ -100,6 +149,7 @@ assign their **Hdjpeg** texture to have real pictures sent.
 
 **Finding.** Each `EventObject` adds an upright trigger column, 8 m radius and 60 m tall
 (`detectionRadius`, `detectionHeight`), so drones flying over it at patrol height enter it.
+The launch pad is always outside these columns.
 Every training drone carries a `Searcher`, a kinematic `Rigidbody` and a small collider.
 When a drone enters the column:
 
@@ -143,10 +193,12 @@ drone's camera view). It earns no reward by default; set `REWARD["target"]` in
 | image size (sent by Python) | `CameraConfig(128, 96)` | 128 × 96 grey |
 | step period | `UnityPatrolEnv.dt` = `BrainConfig.frame_dt` | 0.05 s (Python integrates the motion, so Unity's time step plays no part) |
 | `ProtocolVersion` | `flybrain/unity_bridge.py: PROTOCOL_VERSION` | 2 (a test checks these constants) |
+| `spawnSpacing` (launch slots) | `UnityPatrolEnv(separation=…)` must stay well below it | 3 m / 1.2 m |
 
 ## 7. Testing without Unity
 
-`sim/unity_mock.py` speaks the same protocol (flat textured ground, a box building, targets):
+`sim/unity_mock.py` speaks the same protocol (flat textured ground, a box building, targets,
+a launch pad at (−60, −60)):
 
 ```bash
 python -m sim.unity_mock --port 5150 &
@@ -164,6 +216,12 @@ python -m pytest -q tests/test_unity_bridge.py
 * **No finds**: the object needs an `EventObject` (added automatically to name-matched
   targets) and the drone must fly within `detectionRadius` of it. Check that `--no-captures`
   is not set.
+* **Drones start inside a car or on a roof, or the Console warns about the launch pad**: move
+  the pad: create an empty GameObject on open street and assign it to *Spawn Point*, or lower
+  *Spawn Spacing*.
+* **Drones stay on the ground, or crash right after the start**: the brain has not learned to
+  take off yet. Run `imitate` in Unity first (section 2), or use `--air-start` for brains
+  trained in the Python simulator.
 * **Camera preview black or garbled**: untick *Atlas Readback* on the bridge (renders and
   reads each drone separately).
 * **The Editor stops serving when unfocused**: *Project Settings → Player → Run In

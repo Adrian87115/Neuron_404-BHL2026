@@ -128,7 +128,9 @@ Every stage except the synthetic one runs either in the Python simulator (`--env
 default) or in the **Unity scene** `Unity/Musca_BHL2026` (`--env unity`): a 3-D city street
 with buildings, crashed cars and people. Unity renders the cameras and detects collisions
 over a plain TCP bridge (`flybrain/unity_bridge.py` ↔ `DroneTrainingBridge.cs`, no ML-Agents);
-dynamics, rewards and the expert stay in Python, so both backends train the same task.
+dynamics, rewards and the expert stay in Python, so both backends train the same task. In
+Unity every episode starts on the ground at one launch pad: the drones learn to take off and
+to avoid the buildings, the ground and each other.
 
 Design, rationale and results: **[docs/FLYBRAIN.md](docs/FLYBRAIN.md)**. Unity setup and
 training: **[unity/README.md](unity/README.md)**.
@@ -144,6 +146,7 @@ python -m flybrain.train evaluate --init checkpoints/ppo.pt   # vs. the classica
 
 # the same stages in the Unity scene: press Play in the Editor when asked
 python -m flybrain.train vision  --env unity --init checkpoints/vision_synthetic.pt
+python -m flybrain.train imitate --env unity --init checkpoints/vision.pt     # learns take-off
 python -m flybrain.train ppo     --env unity --init checkpoints/imitate.pt --obstacles 15
 python -m flybrain.train watch   --env unity --init checkpoints/ppo.pt   # watch it fly
 ```

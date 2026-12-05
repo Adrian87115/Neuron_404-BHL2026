@@ -13,6 +13,9 @@ ground and collisions, but only the ground texture is drawn. Targets act like
 EventObjects with an upright trigger column of ``detect_radius``: a drone inside it
 "finds" the target once per episode, and the reply carries placeholder JPEG bytes for
 the hdjpeg and the six renders (real JPEGs come from Unity).
+
+Like Unity it reports a launch pad: ``spawn_slots`` on a 3 m grid around ``spawn``
+on the ground, where the drones start (``UnityPatrolEnv(ground_start=True)``).
 """
 from __future__ import annotations
 
@@ -34,7 +37,8 @@ class MockUnity:
     def __init__(self, port: int, host: str = "127.0.0.1", bounds=(-150.0, 150.0, -120.0, 120.0),
                  ground_y: float = 3.0, building=(10.0, 30.0, 10.0, 40.0, 12.0),
                  targets=((0.0, 0.0), (40.0, -30.0), (-60.0, 50.0)), seed: int = 0,
-                 detect_radius: float = 8.0, hdjpeg_targets=(0,)):
+                 detect_radius: float = 8.0, hdjpeg_targets=(0,), spawn=(-60.0, -60.0),
+                 spawn_spacing: float = 3.0):
         self.addr = (host, port)
         self.bounds = bounds
         self.ground_y = ground_y
@@ -43,6 +47,7 @@ class MockUnity:
         self.targets = np.array(targets, float).reshape(-1, 2)
         self.detect_radius = detect_radius
         self.hdjpeg_targets = set(hdjpeg_targets)  # targets with an hdjpeg attached
+        self.spawn, self.spawn_spacing = spawn, spawn_spacing
         self.texture = GroundTexture(seed=seed)
         self.sun = 1.0
         self.n = 0
@@ -97,17 +102,24 @@ class MockUnity:
         cols, rows = np.meshgrid(np.arange(self.w), np.arange(self.h))
         self.fwd_per_m = (((self.h - 1) / 2.0) - rows) / self.f
         self.right_per_m = (cols - (self.w - 1) / 2.0) / self.f
-        cx, cz = (self.bounds[0] + self.bounds[1]) / 2, (self.bounds[2] + self.bounds[3]) / 2
-        self.pos = np.tile([cx, self.ground_y + 30.0, cz], (self.n, 1))
+        k = max(9, 2 * self.n)                     # launch pad: the k grid points nearest the spawn point
+        m = int(math.ceil(math.sqrt(k))) + 1
+        g = (np.arange(m) - (m - 1) // 2) * self.spawn_spacing
+        pts = sorted(((a, b) for a in g for b in g), key=lambda q: (q[0] ** 2 + q[1] ** 2, q))[:k]
+        self.slots = np.array([(self.spawn[0] + a, self.spawn[1] + b) for a, b in pts])
+        self.pos = np.column_stack([self.slots[:self.n, 0], np.full(self.n, self.ground_y + self.r + 0.1),
+                                    self.slots[:self.n, 1]])
         self.yaw = np.zeros(self.n)
         self.seen = [set() for _ in range(self.n)]
         self.found = [set() for _ in range(self.n)]
         self.capture = cfg.get("capture", True)
         self.capture_size = (cfg.get("capture_width", 1920), cfg.get("capture_height", 1080))
         x0, x1, z0, z1 = self.bounds
+        top = max([12.0] + [b[4] for b in self.static_boxes if b[4] < 100])
         return {"protocol": PROTOCOL_VERSION, "unity_version": "mock", "scene": "mock",
-                "bounds": [x0, x1, z0, z1, self.ground_y - 1, self.ground_y + 20],
-                "n_agents": self.n, "width": self.w, "height": self.h, "n_targets": len(self.targets)}
+                "bounds": [x0, x1, z0, z1, self.ground_y - 1, self.ground_y + top],
+                "n_agents": self.n, "width": self.w, "height": self.h, "n_targets": len(self.targets),
+                "spawn_slots": self.slots.ravel().tolist(), "spawn_ground_y": self.ground_y}
 
     def on_environment(self, msg: dict) -> dict:
         if "sun_intensity" in msg:
@@ -116,7 +128,9 @@ class MockUnity:
             self.obstacles = []
             ob = np.asarray(msg.get("obstacles", []), float).reshape(-1, 4)
             for x, z, h, rad in ob:
-                near = np.hypot(self.pos[:, 0] - x, self.pos[:, 2] - z).min() < msg.get("keep_clear", 15.0)
+                clear = msg.get("keep_clear", 15.0)
+                near = np.hypot(self.pos[:, 0] - x, self.pos[:, 2] - z).min() < clear \
+                    or math.hypot(self.spawn[0] - x, self.spawn[1] - z) < clear
                 if not near:
                     self.obstacles.append((x - rad, x + rad, z - rad, z + rad, h))
         return {"obstacles": len(self.obstacles)}

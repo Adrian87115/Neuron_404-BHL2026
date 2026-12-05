@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from flybrain.envs import UnityPatrolEnv
-from flybrain.unity_bridge import (HOLD, MOVE, PLACE_AGL, STATE_DTYPE, pack_obs, pack_step, unpack_obs,
+from flybrain.unity_bridge import (HOLD, MOVE, PLACE, PLACE_AGL, STATE_DTYPE, pack_obs, pack_step, unpack_obs,
                                    unpack_step)
 from sim.unity_mock import MockUnity
 
@@ -51,15 +51,23 @@ def test_env_shapes_and_expert_flight():
             assert obs[k].shape == (3, 4)
         for k in ("alt", "alt_target", "compass", "compass_valid", "goal_dir", "goal_dist", "goal_valid"):
             assert obs[k].shape == (3,)
-        assert info["expert_action"].shape == (3, 4) and info["privileged"].shape == (3, 8)
+        assert info["expert_action"].shape == (3, 4) and info["privileged"].shape == (3, env.privileged_dim)
         assert info["reset"].all()
-        # areas lie inside the reported world, start heights are AGL
-        assert (env.agl > 4).all() and np.allclose(env.pos[:, 1] - mock.ground_y, env.agl, atol=1e-3)
+        # everyone starts on the launch pad, on the ground, on different slots
+        assert np.allclose(env.agl, env.radius + 0.15, atol=1e-3)
+        assert np.allclose(env.pos[:, 1] - mock.ground_y, env.agl, atol=1e-3)
+        pad = mock.slots
+        assert all(np.hypot(*(pad - p[[0, 2]]).T).min() < 1e-3 for p in env.pos)
+        assert len({tuple(p) for p in env.pos[:, [0, 2]].round(2)}) == 3
         wps = fails = 0
-        for _ in range(600):
+        for t in range(800):
             obs, reward, done, info = env.step(info["expert_action"])
             wps += info["waypoint_reached"].sum()
             fails += info["failed"].sum()
+            if t == 20:   # the expert takes off straight up
+                assert (env.agl > 1.5).all() and not env.airborne.any()
+                assert np.hypot(*(env.pos[:, [0, 2]] - env.launch).T).max() < 1.0
+        assert env.airborne.all()
         assert fails == 0 and wps >= 6
         assert np.isfinite(reward).all()
     finally:
@@ -67,8 +75,75 @@ def test_env_shapes_and_expert_flight():
     assert mock.error is None
 
 
+def test_air_start_keeps_patrol_height_start():
+    env, mock = make(n=3, building=None, ground_start=False)
+    try:
+        obs, info = env.reset()
+        assert (env.agl > 4).all() and env.airborne.all()
+        fails = 0
+        for _ in range(300):
+            obs, reward, done, info = env.step(info["expert_action"])
+            fails += info["failed"].sum()
+        assert fails == 0
+    finally:
+        env.close()
+
+
+def test_many_drones_take_off_without_crashing():
+    env, mock = make(n=8, seed=3)
+    try:
+        obs, info = env.reset()
+        for _ in range(1200):
+            obs, reward, done, info = env.step(info["expert_action"])
+        assert env.crashes == {"collision": 0, "drone": 0, "out_of_area": 0}
+    finally:
+        env.close()
+
+
+def test_drone_drone_collision_and_ground_hit():
+    env, mock = make(n=3, building=None, max_wind=0.0)
+    try:
+        env.reset()
+        # drone 1 flies into drone 0 (both crash); drone 2 dives into the ground
+        x, y, z = env.pos[0]
+        env.bridge.step([PLACE, PLACE, HOLD], [[x, y + 5, z, 0], [x + 2.0, y + 5, z, 0], [0, 0, 0, 0]])
+        env.pos[:2] = env.bridge.step([HOLD] * 3, np.zeros((3, 4)))["pos"][:2]
+        env.heading[:] = [0.0, -np.pi / 2, 0.0]
+        a = np.array([[0, 0, 0, 0], [1, 0, 0, 0], [0, 0, -1, 0]], float)
+        seen = {}
+        for _ in range(40):
+            obs, reward, done, info = env.step(a)
+            for i in np.nonzero(info["failed"])[0]:
+                seen.setdefault(int(i), info["crash_reason"][i])
+                assert reward[i] < -9 and info["reset"][i]
+            if len(seen) == 3:
+                break
+        assert seen == {0: "drone", 1: "drone", 2: "collision"}
+        assert env.crashes["drone"] == 2 and env.crashes["collision"] == 1
+    finally:
+        env.close()
+
+
+def test_leaving_the_city_ends_episode():
+    env, mock = make(n=1, building=None, max_wind=0.0)
+    try:
+        env.reset()
+        x, y, z = env.pos[0]
+        e1 = mock.bounds[1]
+        env.bridge.step([PLACE], [[e1 + 2.0, y + 10, z, 90.0]])        # just inside the margin
+        env.pos[0] = env.bridge.step([HOLD], np.zeros((1, 4)))["pos"][0]
+        env.heading[0] = np.pi / 2
+        for _ in range(100):
+            obs, reward, done, info = env.step(np.array([[1.0, 0, 0, 0]]))
+            if info["failed"][0]:
+                break
+        assert info["crash_reason"][0] == "out_of_area" and env.crashes["out_of_area"] == 1
+    finally:
+        env.close()
+
+
 def test_collision_ends_episode_and_resets():
-    env, mock = make(n=2, building=None)
+    env, mock = make(n=2, building=None, max_wind=0.0)
     try:
         env.reset()
         x = env.pos[:, 0].max()
@@ -134,7 +209,8 @@ def _short(fn, **fixed):
 
 
 def test_finds_through_env(tmp_path):
-    env, mock = make(n=2, building=None, targets=[(0.0, 0.0), (50.0, 50.0)], capture_dir=str(tmp_path))
+    env, mock = make(n=2, building=None, targets=[(0.0, 0.0), (50.0, 50.0)], capture_dir=str(tmp_path),
+                     ground_start=False)
     try:
         env.reset()
         env._new_episode(0), env._new_episode(1)
@@ -160,7 +236,7 @@ def test_finds_through_env(tmp_path):
 
 
 def test_no_captures_sends_no_finds():
-    env, mock = make(n=1, building=None, targets=[(0.0, 0.0)], capture=False)
+    env, mock = make(n=1, building=None, targets=[(0.0, 0.0)], capture=False, ground_start=False)
     try:
         env.reset()
         env.pos[0, [0, 2]] = 0.0

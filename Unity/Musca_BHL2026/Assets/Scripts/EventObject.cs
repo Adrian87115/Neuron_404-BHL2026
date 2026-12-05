@@ -10,7 +10,7 @@ public class EventObject : MonoBehaviour
     [SerializeField] private Texture2D hdjpeg;
 
     [Header("Detection")]
-    [Tooltip("Add an upright trigger column around the object, so drones flying overhead (20-40 m) enter it.")]
+    [Tooltip("Add an upright trigger column around the object, so drones flying overhead (15-30 m) enter it.")]
     [SerializeField] private bool addDetectionVolume = true;
     [Tooltip("Horizontal reach of the detection column (m).")]
     [SerializeField] private float detectionRadius = 8f;
@@ -19,6 +19,9 @@ public class EventObject : MonoBehaviour
 
     // Public property so the Searcher can safely fetch it
     public Texture2D HdJpeg => hdjpeg;
+
+    // Reach of the detection column (0 without one); the training launch pad stays outside it
+    public float DetectionRadius => addDetectionVolume ? detectionRadius : 0f;
 
     private void Awake()
     {

@@ -308,7 +308,7 @@ def train_imitation(env, brain: FlyBrain, iters: int, steps_per_iter: int = 100,
 def train_ppo(env, brain: FlyBrain, iters: int, horizon: int = 128, epochs: int = 4,
               minibatch: int = 512, lr: float = 3e-4, gamma: float = 0.99, lam: float = 0.95,
               clip: float = 0.2, ent_coef: float = 0.0, log=print) -> dict:
-    critic = Critic(brain.feature_dim, PRIVILEGED_DIM)
+    critic = Critic(brain.feature_dim, getattr(env, "privileged_dim", PRIVILEGED_DIM))
     opt = torch.optim.Adam([*brain.policy_parameters(), *critic.parameters()], lr=lr)
     obs, info = env.reset()
     o = to_torch(obs)
@@ -394,8 +394,9 @@ def watch(env, brain: FlyBrain, steps: int | None = None, log=print) -> dict:
                     + (f"hdjpeg {len(f['hdjpeg']) // 1024} KB, " if f["hdjpeg"] else "no hdjpeg attached, ")
                     + f"{len(f['renders'])} renders" + (f" -> {f['path']}" if f.get("path") else ""))
             if t % 200 == 0:
+                why = getattr(env, "crashes", None)
                 log(f"[watch] {t * env.dt:.0f} s: reward/step {rew / t:+.3f} waypoints {wps} "
-                    f"failures {fails} targets seen {found}")
+                    f"failures {fails}" + (f" {why}" if why else "") + f" targets seen {found}")
     except KeyboardInterrupt:
         pass
     return {"steps": t, "reward_per_step": rew / max(t, 1), "waypoints": wps, "failures": fails,
@@ -440,6 +441,10 @@ def main(argv=None):
                     help="Unity: up to this many random poles (5-45 m tall) in the scene, e.g. 15 for PPO")
     ap.add_argument("--n-envs", type=int, default=8, help="parallel drones (Unity: drones flying in the scene)")
     ap.add_argument("--steps", type=int, default=None, help="evaluate / watch: number of control steps")
+    ap.add_argument("--patrol-alt", type=float, nargs=2, default=(15.0, 30.0), metavar=("MIN", "MAX"),
+                    help="Unity: patrol height above ground, metres (default 15 30)")
+    ap.add_argument("--air-start", action="store_true",
+                    help="Unity: start episodes at patrol height instead of on the ground launch pad")
     ap.add_argument("--capture-dir", default=None,
                     help="Unity: save finds (hdjpeg + 6 renders per found EventObject) here; watch defaults to ./captures")
     ap.add_argument("--no-captures", action="store_true",
@@ -471,7 +476,8 @@ def main(argv=None):
         capture_dir = a.capture_dir or ("captures" if a.stage == "watch" else None)
         env = make_env("unity", file_name=a.unity_exe, n_envs=a.n_envs, port=a.unity_port, seed=a.seed,
                        obstacles=a.obstacles, xvfb=a.xvfb, log_file=a.unity_log,
-                       capture=not a.no_captures, capture_dir=None if a.no_captures else capture_dir)
+                       capture=not a.no_captures, capture_dir=None if a.no_captures else capture_dir,
+                       alt_range=tuple(a.patrol_alt), ground_start=not a.air_start)
     try:
         if a.stage == "evaluate":
             steps = a.steps or 600

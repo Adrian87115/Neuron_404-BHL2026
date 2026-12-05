@@ -151,7 +151,9 @@ Each vehicle appears in about 40 frames, so it is flagged many times.
   (seen vs unseen), synthetic stimuli, Python simulator environment, all four training
   stages, integration as `DroneAI(pilot=…)`, novelty detector.
 * **Unity backend:** `UnityPatrolEnv` + `flybrain/unity_bridge.py` (Python) and
-  `DroneTrainingBridge.cs` (Unity project `Unity/Musca_BHL2026`). Tested against a Python
+  `DroneTrainingBridge.cs` (Unity project `Unity/Musca_BHL2026`). Episodes start on the
+  ground at a launch pad found in the scene; collisions with the scene, the ground and other
+  drones (closer than 1.2 m) end the episode. Tested against a Python
   mock of the Unity side (`sim/unity_mock.py`, `tests/test_unity_bridge.py`), and the C#
   bridge was compiled and run against the Python trainer with stand-in Unity APIs.
   It has not been run inside the Unity Editor yet: no Unity in this environment.

@@ -178,6 +178,7 @@ class UnityBridge:
                  step_timeout_s: float = 120.0, host: str = "127.0.0.1", xvfb: bool = False,
                  player_args: tuple[str, ...] = (), log_file: str | None = None, verbose: bool = True):
         self.port, self.n = port, n_agents
+        self.collision_radius = collision_radius
         self.proc: subprocess.Popen | None = None
         self.sock: socket.socket | None = None
         self._log_fh = None
