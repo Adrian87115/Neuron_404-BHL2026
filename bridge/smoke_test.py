@@ -3,7 +3,7 @@ End-to-end check of the bridge, using only the standard library.
 
     python smoke_test.py
 
-It copies main.py and db.py into a temporary folder, starts a throwaway server
+It copies the bridge scripts into a temporary folder, starts a throwaway server
 there, and sends real requests to it. Your own database and dropzone are never
 touched. Run it with the virtual environment active.
 """
@@ -152,10 +152,27 @@ def run_checks(base, dropzone):
     check("CORS allows any origin", info.get("access-control-allow-origin") == "*")
 
 
+def run_seeder_checks(base, work):
+    seeder = [sys.executable, "seed_mock.py"]
+    subprocess.run(seeder, cwd=work, check=True, timeout=30)
+    time.sleep(2.5)
+    _, data, _ = call(base, "GET", "/api/state")
+    check("mock data reaches the API",
+          len(data["events"]) == 6 and len(data["drones"]) == 4
+          and data["ai_stream"] is not None and data["resources"] is not None)
+
+    _, before, _ = call(base, "GET", "/api/history/drones?limit=500")
+    subprocess.run(seeder + ["--simulate", "--ticks", "3", "--interval", "1.5"],
+                   cwd=work, check=True, timeout=60)
+    time.sleep(2.5)
+    _, after, _ = call(base, "GET", "/api/history/drones?limit=500")
+    check("simulation updates show up in history", after["count"] >= before["count"] + 3)
+
+
 def main():
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         work = Path(folder)
-        for name in ("main.py", "db.py"):
+        for name in ("main.py", "db.py", "seed_mock.py"):
             shutil.copy(SOURCE / name, work / name)
 
         port = free_port()
@@ -167,6 +184,7 @@ def main():
                 print("FAIL  the server did not start (see the messages above)")
                 return 1
             run_checks(base, work / "dropzone")
+            run_seeder_checks(base, work)
         finally:
             server.terminate()
             server.wait(timeout=10)
