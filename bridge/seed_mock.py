@@ -1,8 +1,10 @@
 """
-Mock data for the bridge. All content is invented for development and demos.
+Mock data for the bridge: a drone swarm that discovers hazards on its own.
+All content is invented for development and demos.
 
-    python seed_mock.py              write the four files into dropzone/ once
-    python seed_mock.py --simulate   write them, then update every 3 seconds
+    python seed_mock.py              write a fixed "mid-mission" picture once
+    python seed_mock.py --simulate   start with ONE radio tip on the map, then
+                                     let four patrolling drones find the rest
 
 Both commands OVERWRITE the four data files and clock.json in dropzone/.
 This script needs only the standard library, and the bridge does not have to be
@@ -10,6 +12,7 @@ running (it picks the files up when it starts).
 """
 
 import argparse
+import copy
 import json
 import logging
 import math
@@ -22,41 +25,60 @@ log = logging.getLogger("seed")
 
 DROPZONE = Path(__file__).resolve().parent / "dropzone"
 
-# Simulation tuning (all values are "per tick")
-DRONE_STEP = 0.0003        # degrees travelled, roughly 20-35 metres
-SCAN_STEP = 5              # scan progress gained
-FRESHNESS_DECAY = 1        # freshness lost by events nobody is scanning
+
+# ===========================================================================
+# Step 1: Tuning
+# ===========================================================================
+
+START_SIM_TIME = 60.0        # simulation seconds at the start of a mock run
+
+DISCOVERY_RANGE = 0.0025     # degrees: how close a drone must be to sense a hazard
+DRONE_STEP = 0.0006          # degrees flown per tick
+DISCOVERY_PROGRESS = 25      # scan progress at the moment of discovery
+SCAN_STEP = 15               # scan progress gained per tick
+FRESHNESS_DECAY = 1          # freshness lost per tick by events no drone is on
 MIN_FRESHNESS = 20
-SIGNAL_RECOVERY = 8        # signal regained while reconnecting
-RECONNECTED_AT = 60        # signal level at which a drone is back online
-TRAIL_LIMIT = 20           # replay points kept per drone
-START_SIM_TIME = 60.0      # simulation seconds at the start of the mock run
+RECONNECT_TICKS = 2          # ticks a drone stays RECONNECTING
+TIE_BREAKER_TICKS = 5        # ticks until the mock operator answers
+HOLD_TICKS = 2               # ticks the finished picture is held before reset
 
-STAGES = ("BEGIN", "DEPLOY", "ANALYZE", "BRIEF")
-TIE_BREAKER_EVENT = "evt-002"
+TIP_EVENT = "evt-004"          # the only hazard known at the start
+TIE_BREAKER_EVENT = "evt-002"  # the dust-or-smoke conflict
+BLACKOUT_DRONE = "DRN-03"
 
-# Two events share this exact point on different floors (a stacked incident).
+# Two hazards share this exact point on different floors (a stacked incident).
 STACKED_BUILDING = [52.2491, 21.0436]
 
+# Concrete around the collapsed building blocks the radio link. The zone is a
+# little wider than the discovery range, so the drone is offline when it senses
+# the building.
+DEAD_ZONE_CENTER = STACKED_BUILDING
+DEAD_ZONE_RADIUS = 0.0030
+
+SWARM = "AUTONOMOUS_SWARM"
+EXTERNAL = "EXTERNAL_TIP"
+DISPATCH = "RADIO_DISPATCH"
+
 
 # ===========================================================================
-# Step 1: Initial mock data
+# Step 2: The hidden scenario pool
+#
+# These hazards exist "in the world". The bridge and dashboard learn about one
+# only when it is copied into events.json. Order matters for the stacked
+# building: a drone in range of both floors reports the first one listed.
 # ===========================================================================
 
-def make_event(event_id, title, coords, floor, state, progress, freshness, tags,
-               annotations, steps, citations, conflict=None):
-    """Build one event. `conflict` is (warning, suppressed_single_cause)."""
+def make_hazard(hazard_id, title, coords, floor, tags, annotations, steps,
+                citations, conflict=None):
+    """The fixed facts of a hazard. `conflict` is (warning, suppressed_single_cause)."""
     warning, suppressed = conflict if conflict else ("", "")
     return {
-        "id": event_id,
+        "id": hazard_id,
         "title": title,
         "coords": list(coords),
         "floor_level": floor,
-        "corroboration_state": state,
-        "scan_progress": progress,
-        "freshness_pct": freshness,
         "discipline_tags": tags,
-        "photo_url": f"media/{event_id}.jpg",  # placeholder, no image file exists
+        "photo_url": f"media/{hazard_id}.jpg",  # placeholder, no image file exists
         # bbox is [x, y, width, height] as fractions (0-1) of the photo
         "annotations": [{"label": label, "bbox": bbox} for label, bbox in annotations],
         "conflict_flag": {
@@ -74,77 +96,120 @@ def make_event(event_id, title, coords, floor, state, progress, freshness, tags,
     }
 
 
-def build_events():
-    return [
-        make_event(
-            "evt-001", "Partial collapse, residents trapped", STACKED_BUILDING, 1,
-            "confirmed", 100, 72, ["medics", "engineers"],
-            [("collapsed slab", [0.12, 0.40, 0.55, 0.30]), ("survivor signal", [0.62, 0.55, 0.14, 0.20])],
-            ["Keep bystanders clear of the damaged wall",
-             "Engineers to assess and shore the structure before entry",
-             "Medics to stage at the safe perimeter"],
-            [("medrescue", "Crush injuries"), ("disaster-response-messages", "Trapped persons")],
-        ),
-        make_event(
-            "evt-002", "Smoke above collapsed section", STACKED_BUILDING, 2,
-            "scanning", 40, 95, ["firefighters", "engineers"],
-            [("smoke plume", [0.30, 0.05, 0.42, 0.38])],
-            ["Treat gas as possible until readings rule it out",
-             "Avoid ignition sources near the building",
-             "Request utility shut-off"],
-            [("disaster-response-messages", "Fire and gas reports")],
-            conflict=("Smoke seen, but gas sensor and caller reports disagree",
-                      "Electrical fire as the only cause"),
-        ),
-        make_event(
-            "evt-003", "Flooded underpass with stranded car", [52.2468, 21.0471], 0,
-            "scanning", 65, 58, ["firefighters", "medics"],
-            [("vehicle", [0.35, 0.50, 0.30, 0.22]), ("water line", [0.00, 0.66, 1.00, 0.08])],
-            ["Do not drive into the water",
-             "Check the vehicle for occupants",
-             "Prepare warming blankets"],
-            [("FirstAidQA", "Cold water exposure")],
-        ),
-        make_event(
-            "evt-004", "Caller reports person down in courtyard", [52.2503, 21.0418], 0,
-            "unverified_ring", 0, 88, ["medics"],
-            [],
-            ["Send a drone to confirm the location",
-             "Keep the caller on the line"],
-            [("FirstAidQA", "Unresponsive adult")],
-        ),
-        make_event(
-            "evt-005", "Possible downed tram power line", [52.2472, 21.0405], 0,
-            "unverified_ring", 0, 34, ["engineers"],
-            [],
-            ["Assume the line is live",
-             "Cordon off the area",
-             "Contact the tram operator to cut power"],
-            [("disaster-response-messages", "Infrastructure damage")],
-        ),
-        make_event(
-            "evt-006", "Walking wounded gathering at school gym", [52.2512, 21.0467], 0,
-            "confirmed", 100, 20, ["medics"],
-            [("group of people", [0.20, 0.35, 0.60, 0.45])],
-            ["Set up triage at the entrance",
-             "Count and tag casualties"],
-            [("medrescue", "Mass casualty triage")],
-        ),
-    ]
+HIDDEN_HAZARDS = [
+    make_hazard(
+        "evt-001", "Partial collapse, residents trapped", STACKED_BUILDING, 1,
+        ["medics", "engineers"],
+        [("collapsed slab", [0.12, 0.40, 0.55, 0.30]), ("survivor signal", [0.62, 0.55, 0.14, 0.20])],
+        ["Keep bystanders clear of the damaged wall",
+         "Engineers to assess and shore the structure before entry",
+         "Medics to stage at the safe perimeter"],
+        [("medrescue", "Crush injuries"), ("disaster-response-messages", "Trapped persons")],
+    ),
+    make_hazard(
+        "evt-002", "Dust or smoke plume above collapsed section", STACKED_BUILDING, 2,
+        ["firefighters", "engineers"],
+        [("plume", [0.30, 0.05, 0.42, 0.38])],
+        ["Treat the plume as smoke until a thermal re-scan rules it out",
+         "Avoid ignition sources near the building",
+         "Request utility shut-off"],
+        [("disaster-response-messages", "Fire and gas reports")],
+        conflict=("Plume looks like smoke, but the low thermal reading suggests collapse dust",
+                  "Structure fire as the only cause"),
+    ),
+    make_hazard(
+        "evt-003", "Flooded underpass with stranded car", [52.2442, 21.0505], 0,
+        ["firefighters", "medics"],
+        [("vehicle", [0.35, 0.50, 0.30, 0.22]), ("water line", [0.00, 0.66, 1.00, 0.08])],
+        ["Do not drive into the water",
+         "Check the vehicle for occupants",
+         "Prepare warming blankets"],
+        [("FirstAidQA", "Cold water exposure")],
+    ),
+    make_hazard(
+        "evt-004", "Caller reports person down in courtyard", [52.2530, 21.0385], 0,
+        ["medics"],
+        [],
+        ["Send a drone to confirm the location",
+         "Keep the caller on the line"],
+        [("FirstAidQA", "Unresponsive adult")],
+    ),
+    make_hazard(
+        "evt-005", "Possible downed tram power line", [52.2440, 21.0378], 0,
+        ["engineers"],
+        [("cable on track", [0.18, 0.58, 0.64, 0.12])],
+        ["Assume the line is live",
+         "Cordon off the area",
+         "Contact the tram operator to cut power"],
+        [("disaster-response-messages", "Infrastructure damage")],
+    ),
+    make_hazard(
+        "evt-006", "Walking wounded gathering at school gym", [52.2532, 21.0505], 0,
+        ["medics"],
+        [("group of people", [0.20, 0.35, 0.60, 0.45])],
+        ["Set up triage at the entrance",
+         "Count and tag casualties"],
+        [("medrescue", "Mass casualty triage")],
+    ),
+]
+
+
+def find_hazard(hazard_id):
+    return next(h for h in HIDDEN_HAZARDS if h["id"] == hazard_id)
+
+
+def publish_event(hazard_id, discovery_type, discovered_by, discovered_at,
+                  state, progress, freshness=100):
+    """Copy a hazard out of the hidden pool and add the live fields."""
+    return {
+        **copy.deepcopy(find_hazard(hazard_id)),
+        "discovery_type": discovery_type,
+        "discovered_by": discovered_by,
+        "discovered_at": round(discovered_at, 1),
+        "corroboration_state": state,
+        "scan_progress": progress,
+        "freshness_pct": freshness,
+    }
+
+
+# ===========================================================================
+# Step 3: Drones, patrol routes and the other channels
+# ===========================================================================
+
+# Each drone loops over its waypoints. One sector each.
+DRONE_PLANS = {
+    "DRN-01": {  # north-west
+        "name": "Wisla", "battery": 92, "start": [52.2495, 21.0360],
+        "route": [[52.2530, 21.0385], [52.2540, 21.0420], [52.2510, 21.0390], [52.2495, 21.0360]],
+    },
+    "DRN-02": {  # north-east, then back past the building
+        "name": "Bielik", "battery": 88, "start": [52.2533, 21.0460],
+        "route": [[52.2530, 21.0500], [52.2508, 21.0450], [52.2533, 21.0460]],
+    },
+    "DRN-03": {  # centre: flies into the dead zone
+        "name": "Sokol", "battery": 81, "start": [52.2455, 21.0436],
+        "route": [[52.2480, 21.0436], [52.2470, 21.0455], [52.2455, 21.0462], [52.2455, 21.0436]],
+    },
+    "DRN-04": {  # south
+        "name": "Syrenka", "battery": 97, "start": [52.2430, 21.0440],
+        "route": [[52.2440, 21.0505], [52.2428, 21.0440], [52.2440, 21.0378], [52.2428, 21.0440]],
+    },
+}
 
 
 def trail_point(coords, note, sim_time):
     return {"time": round(sim_time, 1), "coords": list(coords), "note": note}
 
 
-def make_drone(drone_id, name, coords, status, battery, signal, event_id,
-               trail=None, found=None):
+def make_drone(drone_id, coords=None, status="PATROLLING", battery=None, signal=95,
+               event_id=None, trail=None, found=None):
+    plan = DRONE_PLANS[drone_id]
     return {
         "id": drone_id,
-        "name": name,
-        "coords": coords,
+        "name": plan["name"],
+        "coords": list(coords or plan["start"]),
         "status": status,
-        "battery_pct": battery,
+        "battery_pct": plan["battery"] if battery is None else battery,
         "signal_pct": signal,
         "assigned_event_id": event_id,
         "offline_replay_trail": trail or [],
@@ -152,39 +217,21 @@ def make_drone(drone_id, name, coords, status, battery, signal, event_id,
     }
 
 
-def build_drones():
-    return [
-        make_drone("drone-1", "Wisla", list(STACKED_BUILDING), "SCANNING", 76, 91,
-                   "evt-002", found=["evt-006"]),
-        make_drone("drone-2", "Bielik", [52.2486, 21.0442], "EN_ROUTE", 88, 84,
-                   "evt-004"),
-        make_drone("drone-3", "Sokol", [52.2474, 21.0462], "RECONNECTING", 54, 18,
-                   "evt-003",
-                   trail=[
-                       trail_point([52.2480, 21.0452], "Signal weakening", START_SIM_TIME - 24),
-                       trail_point([52.2477, 21.0457], "Link lost, recording onboard", START_SIM_TIME - 16),
-                       trail_point([52.2474, 21.0462], "Water detected under bridge", START_SIM_TIME - 8),
-                   ]),
-        make_drone("drone-4", "Syrenka", [52.2485, 21.0442], "IDLE", 97, 99,
-                   None, found=["evt-001"]),
-    ]
-
-
-def build_ai_stream():
+def make_ai_stream(stage, confidence, summary, tie_breaker=None):
     return {
-        "pipeline_stage": "ANALYZE",
+        "pipeline_stage": stage,
         "active_model": "qwen2.5:7b-local",
-        "confidence_pct": 68,
-        "thought_summary": "Floor 2 smoke has conflicting evidence. Asking the operator.",
-        "pending_tie_breaker": build_tie_breaker(),
+        "confidence_pct": confidence,
+        "thought_summary": summary,
+        "pending_tie_breaker": tie_breaker,
     }
 
 
-def build_tie_breaker():
+def make_tie_breaker(run=1):
     return {
-        "id": "tb-001",
-        "prompt": "Smoke on floor 2: how should it be handled until confirmed?",
-        "options": ["Treat as gas leak", "Treat as electrical fire", "Request drone re-scan"],
+        "id": f"tb-{run:03d}",  # new id on every demo loop
+        "prompt": "Plume on floor 2: dust or smoke? How should it be handled?",
+        "options": ["Treat as fire smoke", "Treat as collapse dust", "Request thermal re-scan"],
     }
 
 
@@ -204,17 +251,44 @@ def build_resources():
     }
 
 
-def build_world():
+def build_showcase():
+    """
+    A fixed mid-mission picture with all six hazards, written by plain
+    `python seed_mock.py`. Useful for building dashboard views without waiting.
+    """
+    events = [
+        publish_event("evt-004", EXTERNAL, DISPATCH, 12, "unverified_ring", 0, 45),
+        publish_event("evt-006", SWARM, "DRN-02", 24, "confirmed", 100, 62),
+        publish_event("evt-005", SWARM, "DRN-04", 28, "confirmed", 100, 20),
+        publish_event("evt-001", SWARM, "DRN-03", 36, "scanning", 25, 95),
+        publish_event("evt-002", SWARM, "DRN-02", 42, "scanning", 100, 90),
+        publish_event("evt-003", SWARM, "DRN-04", 48, "scanning", 55, 100),
+    ]
+    drones = [
+        make_drone("DRN-01"),
+        make_drone("DRN-02", [52.2508, 21.0450], found=["evt-006", "evt-002"]),
+        make_drone("DRN-03", [52.2465, 21.0459], "RECONNECTING", 62, 35, "evt-001",
+                   trail=[
+                       trail_point([52.2461, 21.0436], "Link lost, recording onboard", 28),
+                       trail_point([52.2467, 21.0436], "Anomaly detected, capture stored onboard", 36),
+                       trail_point([52.2480, 21.0436], "Offline, recording onboard", 44),
+                       trail_point([52.2465, 21.0459], "Link restored, uploading capture", 52),
+                   ]),
+        make_drone("DRN-04", [52.2440, 21.0485], "SCANNING", 74, 91, "evt-003",
+                   found=["evt-005"]),
+    ]
     return {
-        "events": build_events(),
-        "drones": build_drones(),
-        "ai_stream": build_ai_stream(),
+        "events": events,
+        "drones": drones,
+        "ai_stream": make_ai_stream(
+            "ANALYZE", 55, "Floor 2 plume has conflicting evidence. Asking the operator.",
+            make_tie_breaker()),
         "resources": build_resources(),
     }
 
 
 # ===========================================================================
-# Step 2: Writing files
+# Step 4: Writing files
 # ===========================================================================
 
 def write_json(channel, data):
@@ -240,202 +314,361 @@ def write_json(channel, data):
     return False
 
 
-def write_clock(sim_time):
-    """Tell the bridge the simulation time. Write this BEFORE the data files."""
-    return write_json("clock", {"sim_timestamp": round(sim_time, 1)})
-
-
-def write_channels(world, channels):
-    results = [write_json(channel, world[channel]) for channel in channels]
+def write_world(channels, sim_time):
+    """Write the clock FIRST, so the bridge stamps the data with the new time."""
+    results = [write_json("clock", {"sim_timestamp": round(sim_time, 1)})]
+    results += [write_json(name, data) for name, data in channels.items()]
     return all(results)
 
 
 # ===========================================================================
-# Step 3: Simulation (one function per moving part)
+# Step 5: Geometry helpers
 # ===========================================================================
 
 def clamp(value, low, high):
     return max(low, min(high, value))
 
 
-def jitter(coords, amount):
-    return [round(value + random.uniform(-amount, amount), 6) for value in coords]
+def distance(a, b):
+    """Straight-line distance in degrees (good enough for a few city blocks)."""
+    return math.hypot(a[0] - b[0], a[1] - b[1])
 
 
 def move_towards(coords, target, step):
     """Return (new_coords, arrived)."""
-    d_lat, d_lng = target[0] - coords[0], target[1] - coords[1]
-    distance = math.hypot(d_lat, d_lng)
-    if distance <= step:
+    remaining = distance(coords, target)
+    if remaining <= step:
         return list(target), True
-    ratio = step / distance
-    return [round(coords[0] + d_lat * ratio, 6), round(coords[1] + d_lng * ratio, 6)], False
+    ratio = step / remaining
+    return [round(coords[i] + (target[i] - coords[i]) * ratio, 6) for i in (0, 1)], False
 
 
-def next_waiting_event(world):
-    """The first unconfirmed event that no drone is assigned to, or None."""
-    taken = {drone["assigned_event_id"] for drone in world["drones"]}
-    for event in world["events"]:
-        if event["corroboration_state"] != "confirmed" and event["id"] not in taken:
-            return event
-    return None
+# ===========================================================================
+# Step 6: The live simulation
+#
+# `events`, `drones` and `ai_stream` are what the bridge sees. Everything else
+# on the object is the simulator's private memory and is never written out.
+# ===========================================================================
 
+class Simulation:
 
-def update_idle(drone, world):
-    drone["battery_pct"] = clamp(drone["battery_pct"] + 2, 0, 100)
-    event = next_waiting_event(world)
-    if event:
-        drone["assigned_event_id"] = event["id"]
-        drone["status"] = "EN_ROUTE"
-        log.info("%s dispatched to %s", drone["name"], event["id"])
+    def __init__(self, sim_time=START_SIM_TIME, run=1):
+        self.run = run
 
+        # --- published ----------------------------------------------------
+        self.events = [
+            publish_event(TIP_EVENT, EXTERNAL, DISPATCH, sim_time, "unverified_ring", 0)
+        ]
+        self.drones = [make_drone(drone_id) for drone_id in DRONE_PLANS]
+        self.ai_stream = make_ai_stream(
+            "BEGIN", 30, "Radio dispatch reports a person down. Swarm is starting its patrol.")
 
-def update_en_route(drone, event):
-    drone["coords"], arrived = move_towards(drone["coords"], event["coords"], DRONE_STEP)
-    if arrived:
+        # --- private ------------------------------------------------------
+        self.next_waypoint = {drone_id: 0 for drone_id in DRONE_PLANS}
+        self.blackout_done = False
+        self.offline_position = None  # where DRN-03 really is while offline
+        self.offline_trail = []       # recorded onboard, published on reconnect
+        self.offline_capture = None   # event found while offline
+        self.reconnect_ticks_left = 0
+        self.tie_ticks_left = None    # None means no question is open
+        self.ticks_since_complete = 0
+        self.discoveries = []         # news of the current tick
+        self.briefs = []
+
+    def channels(self):
+        return {"events": self.events, "drones": self.drones, "ai_stream": self.ai_stream}
+
+    # ----- questions about the world ---------------------------------------
+
+    def event(self, event_id):
+        return next(e for e in self.events if e["id"] == event_id)
+
+    def tip_in_range(self, coords):
+        """An unverified report on the map that no drone is working on yet."""
+        taken = {d["assigned_event_id"] for d in self.drones}
+        for event in self.events:
+            if (event["corroboration_state"] == "unverified_ring"
+                    and event["id"] not in taken
+                    and distance(coords, event["coords"]) <= DISCOVERY_RANGE):
+                return event
+        return None
+
+    def hidden_hazard_in_range(self, coords):
+        """A hazard nobody has found yet (not on the map, not stored onboard)."""
+        found = {e["id"] for e in self.events}
+        if self.offline_capture:
+            found.add(self.offline_capture["id"])
+        for hazard in HIDDEN_HAZARDS:
+            if hazard["id"] not in found and distance(coords, hazard["coords"]) <= DISCOVERY_RANGE:
+                return hazard
+        return None
+
+    def is_complete(self):
+        return (len(self.events) == len(HIDDEN_HAZARDS)
+                and all(e["corroboration_state"] == "confirmed" for e in self.events))
+
+    def should_reset(self):
+        return self.ticks_since_complete >= HOLD_TICKS
+
+    # ----- one tick ---------------------------------------------------------
+
+    def tick(self, sim_time):
+        was_complete = self.is_complete()
+        self.discoveries, self.briefs = [], []
+
+        self.resolve_tie_breaker()
+
+        handlers = {
+            "PATROLLING": self.patrol,
+            "SCANNING": self.scan,
+            "OFFLINE_RECON": self.fly_offline,
+            "RECONNECTING": self.recover_link,
+        }
+        for drone in self.drones:
+            handlers[drone["status"]](drone, sim_time)
+
+        self.age_events()
+        self.update_ai_stream()
+
+        if was_complete:
+            self.ticks_since_complete += 1
+
+    # ----- drone behaviour, one method per status ---------------------------
+
+    def fly_route(self, drone_id, coords):
+        route = DRONE_PLANS[drone_id]["route"]
+        index = self.next_waypoint[drone_id]
+        coords, arrived = move_towards(coords, route[index], DRONE_STEP)
+        if arrived:
+            self.next_waypoint[drone_id] = (index + 1) % len(route)
+        return coords
+
+    def patrol(self, drone, sim_time):
+        drone["battery_pct"] = clamp(drone["battery_pct"] - 1, 5, 100)
+        drone["signal_pct"] = clamp(drone["signal_pct"] + random.randint(-3, 3), 70, 99)
+        drone["coords"] = self.fly_route(drone["id"], drone["coords"])
+
+        enters_dead_zone = (
+            drone["id"] == BLACKOUT_DRONE
+            and not self.blackout_done
+            and distance(drone["coords"], DEAD_ZONE_CENTER) <= DEAD_ZONE_RADIUS
+        )
+        if enters_dead_zone:
+            self.lose_link(drone, sim_time)
+            return
+
+        tip = self.tip_in_range(drone["coords"])
+        if tip:
+            self.verify_tip(drone, tip)
+            return
+
+        hazard = self.hidden_hazard_in_range(drone["coords"])
+        if hazard:
+            self.discover(drone, hazard, sim_time)
+
+    def start_scanning(self, drone, event):
         drone["status"] = "SCANNING"
-        log.info("%s arrived at %s", drone["name"], event["id"])
+        drone["assigned_event_id"] = event["id"]
 
+    def verify_tip(self, drone, event):
+        event["corroboration_state"] = "scanning"
+        event["scan_progress"] = DISCOVERY_PROGRESS
+        event["freshness_pct"] = 100
+        self.start_scanning(drone, event)
+        self.discoveries.append(
+            f"{drone['id']} reached the radio tip {event['id']}. "
+            "Local model is checking the capture against offline SOPs.")
+        log.info("%s is verifying the radio tip %s", drone["id"], event["id"])
 
-def update_scanning(drone, event):
-    drone["coords"] = jitter(event["coords"], 0.00005)  # hover around the site
-    event["corroboration_state"] = "scanning"
-    event["scan_progress"] = clamp(event["scan_progress"] + SCAN_STEP, 0, 100)
-    event["freshness_pct"] = 100
+    def discover(self, drone, hazard, sim_time):
+        event = publish_event(hazard["id"], SWARM, drone["id"], sim_time,
+                              "scanning", DISCOVERY_PROGRESS)
+        self.events.append(event)
+        self.start_scanning(drone, event)
+        self.discoveries.append(self.describe_discovery(drone["id"], event))
+        log.info("%s DISCOVERED %s: %s", drone["id"], event["id"], event["title"])
 
-    if event["scan_progress"] == 100:
-        event["corroboration_state"] = "confirmed"
-        drone["found_history"].append(event["id"])
-        drone["assigned_event_id"] = None
-        drone["status"] = "IDLE"
-        log.info("%s confirmed %s", drone["name"], event["id"])
+    @staticmethod
+    def describe_discovery(drone_id, event):
+        datasets = ", ".join(sorted({c["dataset"] for c in event["citations"]}))
+        return (f"{drone_id} autonomously detected an anomaly ({event['id']}: {event['title']}). "
+                f"Local model is classifying the capture and checking offline SOPs ({datasets}).")
 
-
-def update_reconnecting(drone, sim_time):
-    drone["coords"] = jitter(drone["coords"], 0.0001)
-    drone["signal_pct"] = clamp(drone["signal_pct"] + SIGNAL_RECOVERY, 0, 100)
-
-    if drone["signal_pct"] >= RECONNECTED_AT:
-        drone["status"] = "EN_ROUTE" if drone["assigned_event_id"] else "IDLE"
-        note = "Signal restored"
-        log.info("%s is back online", drone["name"])
-    else:
-        note = "Offline, recording onboard"
-
-    drone["offline_replay_trail"].append(trail_point(drone["coords"], note, sim_time))
-    del drone["offline_replay_trail"][:-TRAIL_LIMIT]
-
-
-def update_drones(world, sim_time):
-    events = {event["id"]: event for event in world["events"]}
-
-    for drone in world["drones"]:
-        status = drone["status"]
-
-        if status == "RECONNECTING":
-            update_reconnecting(drone, sim_time)
-            continue
-
+    def scan(self, drone, sim_time):
+        drone["battery_pct"] = clamp(drone["battery_pct"] - 1, 5, 100)
         drone["signal_pct"] = clamp(drone["signal_pct"] + random.randint(-3, 3), 70, 99)
 
-        if status == "IDLE":
-            update_idle(drone, world)
-            continue
+        event = self.event(drone["assigned_event_id"])
+        event["scan_progress"] = clamp(event["scan_progress"] + SCAN_STEP, 0, 100)
+        event["freshness_pct"] = 100
+        if event["scan_progress"] < 100:
+            return
 
-        drone["battery_pct"] = clamp(drone["battery_pct"] - 1, 5, 100)
-        event = events[drone["assigned_event_id"]]
-        if status == "EN_ROUTE":
-            update_en_route(drone, event)
+        # Scan finished: log it, free the drone, then confirm or ask the operator.
+        drone["found_history"].append(event["id"])
+        drone["assigned_event_id"] = None
+        drone["status"] = "PATROLLING"
+
+        if event["id"] == TIE_BREAKER_EVENT:
+            self.tie_ticks_left = TIE_BREAKER_TICKS
+            self.ai_stream["pending_tie_breaker"] = make_tie_breaker(self.run)
+            self.briefs.append(f"Scan of {event['id']} is complete but dust and smoke "
+                               "evidence conflict. Operator decision needed.")
+            log.info("Tie-breaker opened for %s", event["id"])
         else:
-            update_scanning(drone, event)
+            event["corroboration_state"] = "confirmed"
+            self.briefs.append(f"{event['id']} confirmed by {drone['id']}: {event['title']}.")
+            log.info("%s confirmed %s", drone["id"], event["id"])
+
+    # ----- the offline blackout ---------------------------------------------
+
+    def lose_link(self, drone, sim_time):
+        """From now on the published drone is frozen at its last known position."""
+        drone["status"] = "OFFLINE_RECON"
+        drone["signal_pct"] = 0
+        self.offline_position = list(drone["coords"])
+        self.offline_trail = [trail_point(drone["coords"], "Link lost, recording onboard", sim_time)]
+        log.info("%s lost its link and continues on its own", drone["id"])
+
+    def fly_offline(self, drone, sim_time):
+        self.offline_position = self.fly_route(drone["id"], self.offline_position)
+
+        if distance(self.offline_position, DEAD_ZONE_CENTER) > DEAD_ZONE_RADIUS:
+            self.reconnect(drone, sim_time)
+            return
+
+        note = "Offline, recording onboard"
+        if self.offline_capture is None:
+            hazard = self.hidden_hazard_in_range(self.offline_position)
+            if hazard:
+                self.offline_capture = publish_event(
+                    hazard["id"], SWARM, drone["id"], sim_time, "scanning", DISCOVERY_PROGRESS)
+                note = "Anomaly detected, capture stored onboard"
+                log.info("%s found %s while offline (not published yet)", drone["id"], hazard["id"])
+
+        self.offline_trail.append(trail_point(self.offline_position, note, sim_time))
+
+    def reconnect(self, drone, sim_time):
+        """Publish everything recorded onboard, all in the same tick."""
+        self.offline_trail.append(
+            trail_point(self.offline_position, "Link restored, uploading capture", sim_time))
+
+        drone["status"] = "RECONNECTING"
+        drone["signal_pct"] = 35
+        drone["coords"] = list(self.offline_position)
+        drone["offline_replay_trail"] = self.offline_trail
+        self.reconnect_ticks_left = RECONNECT_TICKS
+        self.blackout_done = True  # one blackout per demo loop
+
+        event, self.offline_capture = self.offline_capture, None
+        if event:
+            self.events.append(event)
+            drone["assigned_event_id"] = event["id"]
+            self.discoveries.append(
+                f"Replaying {len(self.offline_trail)} offline trail points. "
+                + self.describe_discovery(drone["id"], event))
+            log.info("%s is back and published %s", drone["id"], event["id"])
+
+    def recover_link(self, drone, sim_time):
+        drone["signal_pct"] = clamp(drone["signal_pct"] + 25, 0, 99)
+        self.reconnect_ticks_left -= 1
+        if self.reconnect_ticks_left <= 0:
+            drone["status"] = "SCANNING" if drone["assigned_event_id"] else "PATROLLING"
+
+    # ----- operator question, freshness and AI narration --------------------
+
+    def resolve_tie_breaker(self):
+        """The simulator does not read operator actions: it answers by itself."""
+        if self.tie_ticks_left is None:
+            return
+        self.tie_ticks_left -= 1
+        if self.tie_ticks_left > 0:
+            return
+
+        self.tie_ticks_left = None
+        self.ai_stream["pending_tie_breaker"] = None
+        self.event(TIE_BREAKER_EVENT)["corroboration_state"] = "confirmed"
+        self.briefs.append(f"Mock operator answered the tie-breaker. {TIE_BREAKER_EVENT} confirmed.")
+        log.info("Mock operator resolved the tie-breaker, %s confirmed", TIE_BREAKER_EVENT)
+
+    def age_events(self):
+        attended = {d["assigned_event_id"] for d in self.drones}
+        for event in self.events:
+            if event["id"] not in attended:
+                event["freshness_pct"] = clamp(
+                    event["freshness_pct"] - FRESHNESS_DECAY, MIN_FRESHNESS, 100)
+
+    def update_ai_stream(self):
+        """Describe the most important thing happening right now."""
+        scanning = [self.event(d["assigned_event_id"])
+                    for d in self.drones if d["status"] == "SCANNING"]
+        offline = any(d["status"] == "OFFLINE_RECON" for d in self.drones)
+        confidence = self.ai_stream["confidence_pct"]
+
+        if self.discoveries:
+            stage, confidence = "ANALYZE", 45
+            summary = " ".join(self.discoveries)
+        elif self.briefs:
+            stage = "BRIEF"
+            confidence = 55 if self.tie_ticks_left else 92
+            summary = " ".join(self.briefs)
+        elif self.tie_ticks_left:
+            stage, confidence = "BRIEF", 55
+            summary = f"Waiting for the operator decision on {TIE_BREAKER_EVENT}."
+        elif self.is_complete():
+            stage, confidence = "BRIEF", 95
+            summary = f"All {len(self.events)} hazards discovered and confirmed."
+        elif scanning:
+            stage = "ANALYZE"
+            average = sum(e["scan_progress"] for e in scanning) / len(scanning)
+            confidence = int(40 + average / 2)
+            summary = "Corroborating " + ", ".join(e["id"] for e in scanning) + "."
+        else:
+            stage = "DEPLOY"
+            summary = f"Swarm patrolling. {len(self.events)} hazards on the map."
+
+        if offline:
+            summary += f" No link to {BLACKOUT_DRONE}."
+
+        self.ai_stream.update(
+            pipeline_stage=stage, confidence_pct=confidence, thought_summary=summary)
 
 
-def age_events(world):
-    """Lower the freshness of every event that no drone is scanning right now."""
-    being_scanned = {
-        drone["assigned_event_id"]
-        for drone in world["drones"]
-        if drone["status"] == "SCANNING"
-    }
-    for event in world["events"]:
-        if event["id"] not in being_scanned:
-            event["freshness_pct"] = clamp(
-                event["freshness_pct"] - FRESHNESS_DECAY, MIN_FRESHNESS, 100
-            )
-
-
-def update_ai_stream(world, tick_number):
-    ai = world["ai_stream"]
-    stage = STAGES[tick_number % len(STAGES)]
-    confirmed = sum(e["corroboration_state"] == "confirmed" for e in world["events"])
-    total = len(world["events"])
-
-    summaries = {
-        "BEGIN": f"Reading new reports. {confirmed} of {total} incidents confirmed.",
-        "DEPLOY": "Matching idle drones to unverified incidents.",
-        "ANALYZE": "Comparing drone observations with caller reports.",
-        "BRIEF": f"Preparing operator brief: {total - confirmed} incidents still open.",
-    }
-
-    ai["pipeline_stage"] = stage
-    ai["thought_summary"] = summaries[stage]
-    ai["confidence_pct"] = clamp(ai["confidence_pct"] + random.randint(-4, 6), 40, 97)
-
-    # The question stays open until the smoke incident has been confirmed.
-    still_open = any(
-        e["id"] == TIE_BREAKER_EVENT and e["corroboration_state"] != "confirmed"
-        for e in world["events"]
-    )
-    ai["pending_tie_breaker"] = build_tie_breaker() if still_open else None
-
-
-def tick(world, tick_number, sim_time):
-    """Advance the world by one step. Changes `world` in place."""
-    update_drones(world, sim_time)
-    age_events(world)
-    update_ai_stream(world, tick_number)
-
-
-def all_confirmed(world):
-    return all(e["corroboration_state"] == "confirmed" for e in world["events"])
-
-
-def simulate(world, interval, max_ticks=None):
+def simulate(sim, interval, max_ticks=None):
     log.info("Simulating every %.1fs. Press Ctrl+C to stop.", interval)
     tick_number = 0
 
     while max_ticks is None or tick_number < max_ticks:
         time.sleep(interval)
         tick_number += 1
-        # Keeps rising even when the scenario restarts, so replay stays in order.
+        # Keeps rising across demo loops, so replay history stays in order.
         sim_time = START_SIM_TIME + tick_number * interval
 
-        if all_confirmed(world):
-            log.info("All incidents confirmed, restarting the scenario")
-            world = build_world()
+        if sim.should_reset():
+            sim = Simulation(sim_time, sim.run + 1)
+            log.info("All hazards confirmed, starting demo loop %d", sim.run)
         else:
-            tick(world, tick_number, sim_time)
+            sim.tick(sim_time)
 
-        write_clock(sim_time)
-        write_channels(world, ("events", "drones", "ai_stream"))
+        write_world(sim.channels(), sim_time)
         log.info(
-            "tick %-4d t=%-7.1f %-7s | %s",
-            tick_number,
-            sim_time,
-            world["ai_stream"]["pipeline_stage"],
-            "  ".join(f"{d['name']}:{d['status']}" for d in world["drones"]),
+            "tick %-4d t=%-7.1f %-7s hazards %d/%d | %s",
+            tick_number, sim_time, sim.ai_stream["pipeline_stage"],
+            len(sim.events), len(HIDDEN_HAZARDS),
+            "  ".join(f"{d['id']}:{d['status']}" for d in sim.drones),
         )
 
 
 # ===========================================================================
-# Step 4: Command line
+# Step 7: Command line
 # ===========================================================================
 
 def main():
     parser = argparse.ArgumentParser(
         description="Write mock data into dropzone/ (overwrites the JSON files)."
     )
-    parser.add_argument("--simulate", action="store_true", help="keep updating the data")
+    parser.add_argument("--simulate", action="store_true",
+                        help="run the live hazard-discovery demo")
     parser.add_argument("--interval", type=float, default=3.0, help="seconds between updates")
     parser.add_argument("--ticks", type=int, help="stop after this many updates")
     args = parser.parse_args()
@@ -449,15 +682,20 @@ def main():
         datefmt="%H:%M:%S",
     )
 
-    world = build_world()
-    if not (write_clock(START_SIM_TIME) and write_channels(world, world.keys())):
+    if args.simulate:
+        sim = Simulation()
+        channels = {**sim.channels(), "resources": build_resources()}
+    else:
+        channels = build_showcase()
+
+    if not write_world(channels, START_SIM_TIME):
         return 1
-    log.info("Wrote %d events and %d drones to %s",
-             len(world["events"]), len(world["drones"]), DROPZONE)
+    log.info("Wrote %d event(s) and %d drones to %s",
+             len(channels["events"]), len(channels["drones"]), DROPZONE)
 
     if args.simulate:
         try:
-            simulate(world, args.interval, args.ticks)
+            simulate(sim, args.interval, args.ticks)
         except KeyboardInterrupt:
             log.info("Simulation stopped")
 
