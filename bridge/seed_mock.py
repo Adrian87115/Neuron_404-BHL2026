@@ -2,6 +2,10 @@
 Mock data for the bridge: a drone swarm that discovers hazards on its own.
 All content is invented for development and demos.
 
+The map starts (almost) empty: every hazard lives in HIDDEN_HAZARDS below and
+reaches events.json only when a patrolling drone comes within DISCOVERY_RANGE
+of it. Event IDs look like EVT-001 and drone IDs like D-01.
+
     python seed_mock.py              write a fixed "mid-mission" picture once
     python seed_mock.py --simulate   start with ONE radio tip on the map, then
                                      let four patrolling drones find the rest
@@ -42,9 +46,9 @@ RECONNECT_TICKS = 2          # ticks a drone stays RECONNECTING
 TIE_BREAKER_TICKS = 5        # ticks until the mock operator answers
 HOLD_TICKS = 2               # ticks the finished picture is held before reset
 
-TIP_EVENT = "evt-004"          # the only hazard known at the start
-TIE_BREAKER_EVENT = "evt-002"  # the dust-or-smoke conflict
-BLACKOUT_DRONE = "DRN-03"
+TIP_EVENT = "EVT-004"          # the only hazard known at the start
+TIE_BREAKER_EVENT = "EVT-002"  # the dust-or-smoke conflict
+BLACKOUT_DRONE = "D-03"
 
 # Two hazards share this exact point on different floors (a stacked incident).
 STACKED_BUILDING = [52.2491, 21.0436]
@@ -54,6 +58,8 @@ STACKED_BUILDING = [52.2491, 21.0436]
 # the building.
 DEAD_ZONE_CENTER = STACKED_BUILDING
 DEAD_ZONE_RADIUS = 0.0030
+
+ACTIVE_MODEL = "qwen2.5:7b-local"  # the local LLM named in ai_stream.json
 
 SWARM = "AUTONOMOUS_SWARM"
 EXTERNAL = "EXTERNAL_TIP"
@@ -98,7 +104,7 @@ def make_hazard(hazard_id, title, coords, floor, tags, annotations, steps,
 
 HIDDEN_HAZARDS = [
     make_hazard(
-        "evt-001", "Partial collapse, residents trapped", STACKED_BUILDING, 1,
+        "EVT-001", "Partial collapse, residents trapped", STACKED_BUILDING, 1,
         ["medics", "engineers"],
         [("collapsed slab", [0.12, 0.40, 0.55, 0.30]), ("survivor signal", [0.62, 0.55, 0.14, 0.20])],
         ["Keep bystanders clear of the damaged wall",
@@ -107,7 +113,7 @@ HIDDEN_HAZARDS = [
         [("medrescue", "Crush injuries"), ("disaster-response-messages", "Trapped persons")],
     ),
     make_hazard(
-        "evt-002", "Dust or smoke plume above collapsed section", STACKED_BUILDING, 2,
+        "EVT-002", "Dust or smoke plume above collapsed section", STACKED_BUILDING, 2,
         ["firefighters", "engineers"],
         [("plume", [0.30, 0.05, 0.42, 0.38])],
         ["Treat the plume as smoke until a thermal re-scan rules it out",
@@ -118,7 +124,7 @@ HIDDEN_HAZARDS = [
                   "Structure fire as the only cause"),
     ),
     make_hazard(
-        "evt-003", "Flooded underpass with stranded car", [52.2442, 21.0505], 0,
+        "EVT-003", "Flooded underpass with stranded car", [52.2442, 21.0505], 0,
         ["firefighters", "medics"],
         [("vehicle", [0.35, 0.50, 0.30, 0.22]), ("water line", [0.00, 0.66, 1.00, 0.08])],
         ["Do not drive into the water",
@@ -127,7 +133,7 @@ HIDDEN_HAZARDS = [
         [("FirstAidQA", "Cold water exposure")],
     ),
     make_hazard(
-        "evt-004", "Caller reports person down in courtyard", [52.2530, 21.0385], 0,
+        "EVT-004", "Caller reports person down in courtyard", [52.2530, 21.0385], 0,
         ["medics"],
         [],
         ["Send a drone to confirm the location",
@@ -135,7 +141,7 @@ HIDDEN_HAZARDS = [
         [("FirstAidQA", "Unresponsive adult")],
     ),
     make_hazard(
-        "evt-005", "Possible downed tram power line", [52.2440, 21.0378], 0,
+        "EVT-005", "Possible downed tram power line", [52.2440, 21.0378], 0,
         ["engineers"],
         [("cable on track", [0.18, 0.58, 0.64, 0.12])],
         ["Assume the line is live",
@@ -144,7 +150,7 @@ HIDDEN_HAZARDS = [
         [("disaster-response-messages", "Infrastructure damage")],
     ),
     make_hazard(
-        "evt-006", "Walking wounded gathering at school gym", [52.2532, 21.0505], 0,
+        "EVT-006", "Walking wounded gathering at school gym", [52.2532, 21.0505], 0,
         ["medics"],
         [("group of people", [0.20, 0.35, 0.60, 0.45])],
         ["Set up triage at the entrance",
@@ -178,19 +184,19 @@ def publish_event(hazard_id, discovery_type, discovered_by, discovered_at,
 
 # Each drone loops over its waypoints. One sector each.
 DRONE_PLANS = {
-    "DRN-01": {  # north-west
+    "D-01": {  # north-west
         "name": "Wisla", "battery": 92, "start": [52.2495, 21.0360],
         "route": [[52.2530, 21.0385], [52.2540, 21.0420], [52.2510, 21.0390], [52.2495, 21.0360]],
     },
-    "DRN-02": {  # north-east, then back past the building
+    "D-02": {  # north-east, then back past the building
         "name": "Bielik", "battery": 88, "start": [52.2533, 21.0460],
         "route": [[52.2530, 21.0500], [52.2508, 21.0450], [52.2533, 21.0460]],
     },
-    "DRN-03": {  # centre: flies into the dead zone
+    "D-03": {  # centre: flies into the dead zone
         "name": "Sokol", "battery": 81, "start": [52.2455, 21.0436],
         "route": [[52.2480, 21.0436], [52.2470, 21.0455], [52.2455, 21.0462], [52.2455, 21.0436]],
     },
-    "DRN-04": {  # south
+    "D-04": {  # south
         "name": "Syrenka", "battery": 97, "start": [52.2430, 21.0440],
         "route": [[52.2440, 21.0505], [52.2428, 21.0440], [52.2440, 21.0378], [52.2428, 21.0440]],
     },
@@ -220,7 +226,7 @@ def make_drone(drone_id, coords=None, status="PATROLLING", battery=None, signal=
 def make_ai_stream(stage, confidence, summary, tie_breaker=None):
     return {
         "pipeline_stage": stage,
-        "active_model": "qwen2.5:7b-local",
+        "active_model": ACTIVE_MODEL,
         "confidence_pct": confidence,
         "thought_summary": summary,
         "pending_tie_breaker": tie_breaker,
@@ -257,25 +263,25 @@ def build_showcase():
     `python seed_mock.py`. Useful for building dashboard views without waiting.
     """
     events = [
-        publish_event("evt-004", EXTERNAL, DISPATCH, 12, "unverified_ring", 0, 45),
-        publish_event("evt-006", SWARM, "DRN-02", 24, "confirmed", 100, 62),
-        publish_event("evt-005", SWARM, "DRN-04", 28, "confirmed", 100, 20),
-        publish_event("evt-001", SWARM, "DRN-03", 36, "scanning", 25, 95),
-        publish_event("evt-002", SWARM, "DRN-02", 42, "scanning", 100, 90),
-        publish_event("evt-003", SWARM, "DRN-04", 48, "scanning", 55, 100),
+        publish_event("EVT-004", EXTERNAL, DISPATCH, 12, "unverified_ring", 0, 45),
+        publish_event("EVT-006", SWARM, "D-02", 24, "confirmed", 100, 62),
+        publish_event("EVT-005", SWARM, "D-04", 28, "confirmed", 100, 20),
+        publish_event("EVT-001", SWARM, "D-03", 36, "scanning", 25, 95),
+        publish_event("EVT-002", SWARM, "D-02", 42, "scanning", 100, 90),
+        publish_event("EVT-003", SWARM, "D-04", 48, "scanning", 55, 100),
     ]
     drones = [
-        make_drone("DRN-01"),
-        make_drone("DRN-02", [52.2508, 21.0450], found=["evt-006", "evt-002"]),
-        make_drone("DRN-03", [52.2465, 21.0459], "RECONNECTING", 62, 35, "evt-001",
+        make_drone("D-01"),
+        make_drone("D-02", [52.2508, 21.0450], found=["EVT-006", "EVT-002"]),
+        make_drone("D-03", [52.2465, 21.0459], "RECONNECTING", 62, 35, "EVT-001",
                    trail=[
                        trail_point([52.2461, 21.0436], "Link lost, recording onboard", 28),
                        trail_point([52.2467, 21.0436], "Anomaly detected, capture stored onboard", 36),
                        trail_point([52.2480, 21.0436], "Offline, recording onboard", 44),
                        trail_point([52.2465, 21.0459], "Link restored, uploading capture", 52),
                    ]),
-        make_drone("DRN-04", [52.2440, 21.0485], "SCANNING", 74, 91, "evt-003",
-                   found=["evt-005"]),
+        make_drone("D-04", [52.2440, 21.0485], "SCANNING", 74, 91, "EVT-003",
+                   found=["EVT-005"]),
     ]
     return {
         "events": events,
@@ -366,7 +372,7 @@ class Simulation:
         # --- private ------------------------------------------------------
         self.next_waypoint = {drone_id: 0 for drone_id in DRONE_PLANS}
         self.blackout_done = False
-        self.offline_position = None  # where DRN-03 really is while offline
+        self.offline_position = None  # where D-03 really is while offline
         self.offline_trail = []       # recorded onboard, published on reconnect
         self.offline_capture = None   # event found while offline
         self.reconnect_ticks_left = 0
@@ -476,8 +482,8 @@ class Simulation:
         event["freshness_pct"] = 100
         self.start_scanning(drone, event)
         self.discoveries.append(
-            f"{drone['id']} reached the radio tip {event['id']}. "
-            "Local model is checking the capture against offline SOPs.")
+            f"{drone['id']} reached the radio tip {event['id']}. The local LLM is "
+            "analyzing the capture and checking offline SOPs.")
         log.info("%s is verifying the radio tip %s", drone["id"], event["id"])
 
     def discover(self, drone, hazard, sim_time):
@@ -491,8 +497,9 @@ class Simulation:
     @staticmethod
     def describe_discovery(drone_id, event):
         datasets = ", ".join(sorted({c["dataset"] for c in event["citations"]}))
-        return (f"{drone_id} autonomously detected an anomaly ({event['id']}: {event['title']}). "
-                f"Local model is classifying the capture and checking offline SOPs ({datasets}).")
+        return (f"{drone_id} autonomously discovered {event['id']} ({event['title']}) while on patrol. "
+                f"The local LLM ({ACTIVE_MODEL}) is analyzing the capture and checking "
+                f"offline SOPs ({datasets}).")
 
     def scan(self, drone, sim_time):
         drone["battery_pct"] = clamp(drone["battery_pct"] - 1, 5, 100)
