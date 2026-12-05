@@ -110,7 +110,7 @@
   width: 14px;
   margin: 0 4px;
   border-radius: 50%;
-  border: 1.5px dashed #1a73e8;
+  border: 1px solid rgba(26, 115, 232, 0.5);
   background: rgba(26, 115, 232, 0.1);
 }
 
@@ -125,6 +125,8 @@
 .sw-fresh,
 .sw-stale,
 .sw-ripple,
+.sw-unverified,
+.sw-scanning,
 .sw-lkp {
   width: 14px;
   margin: 0 4px;
@@ -139,6 +141,32 @@
 
 .sw-stale {
   border: 2px dashed #9aa0a6;
+}
+
+.sw-unverified {
+  border: 2px dashed #80868b;
+}
+
+.sw-scanning {
+  background: conic-gradient(#1a73e8 60%, #dadce0 0);
+  -webkit-mask: radial-gradient(circle closest-side, transparent 66%, #000 68%);
+  mask: radial-gradient(circle closest-side, transparent 66%, #000 68%);
+}
+
+.sw-compound {
+  width: 22px;
+  height: 14px;
+  border-radius: 7px;
+  background: #202124;
+}
+
+.sw-compound::after {
+  content: '2';
+  position: absolute;
+  inset: 0;
+  text-align: center;
+  font: 800 10px/14px var(--font);
+  color: #fff;
 }
 
 .sw-swarm {
@@ -164,7 +192,20 @@
 
 .sw-offline {
   height: 0;
-  border-top: 3px dashed #5f6368;
+  border-top: 3px dashed #1a73e8;
+}
+
+.sw-offline::after {
+  content: '';
+  position: absolute;
+  top: -5.5px;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  margin-left: -4px;
+  border: 1.5px solid #1a73e8;
+  border-radius: 50%;
+  background: #fff;
 }
 
 .sw-lkp {

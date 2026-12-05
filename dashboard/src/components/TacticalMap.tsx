@@ -11,6 +11,7 @@ import { FloorStackMarker } from './FloorStackMarker';
 import { DroneMarker } from './DroneMarker';
 import { DroneTrail, type OverlayEmphasis } from './DroneTrail';
 import { SwarmOverlay } from './SwarmOverlay';
+import { DiscoveryPing } from './DiscoveryPing';
 import './TacticalMap.css';
 
 export interface FocusRequest {
@@ -29,7 +30,7 @@ export interface TacticalMapProps {
   onSelectDrone: (id: string) => void;
   /** eventId → drone IDs that found it. */
   swarm: Map<string, string[]>;
-  /** Fresh discoveries to ripple. */
+  /** Fresh discoveries (new event IDs since the previous poll) to radar-ping. */
   pulses: Map<string, DiscoveryPulse>;
   layers: MapLayers;
 }
@@ -81,6 +82,10 @@ export function TacticalMap({
 
   // How strongly drone overlays are drawn under the current lens.
   const droneLensDim = lens === 'medics' || lens === 'engineers';
+  const selectedDrone = selectedDroneId ? drones.find((d) => d.id === selectedDroneId) ?? null : null;
+  const eventIds = useMemo(() => new Set(events.map((e) => e.id)), [events]);
+  const activePulses = useMemo(() => [...pulses.values()].filter((p) => eventIds.has(p.eventId)), [pulses, eventIds]);
+
   const emphasisFor = useCallback(
     (droneId: string): OverlayEmphasis => {
       if (droneId === selectedDroneId || lens === 'drones') return 'strong';
@@ -113,8 +118,8 @@ export function TacticalMap({
         showScan={layers.scanRadius}
         emphasisFor={emphasisFor}
       />
-      {layers.trails &&
-        drones.map((drone) => <DroneTrail key={drone.id} drone={drone} emphasis={emphasisFor(drone.id)} />)}
+      {/* Offline recon trail: only for the selected drone, so the map stays readable. */}
+      {layers.trails && selectedDrone && <DroneTrail key={selectedDrone.id} drone={selectedDrone} />}
 
       {singles.map((event) => (
         <EventMarker
@@ -134,8 +139,6 @@ export function TacticalMap({
           stack={stack}
           lens={lens}
           selectedEventId={selectedEventId}
-          swarm={swarm}
-          pulses={pulses}
           onSelect={onSelectEvent}
         />
       ))}
@@ -147,7 +150,13 @@ export function TacticalMap({
           emphasized={lens === 'drones'}
           selected={drone.id === selectedDroneId}
           onSelect={onSelectDrone}
+          dimmed={droneLensDim}
         />
+      ))}
+
+      {/* Radar ping + "NEW · D-01" tag on events that appeared since the previous poll. */}
+      {activePulses.map((pulse) => (
+        <DiscoveryPing key={`${pulse.eventId}:${pulse.at}`} pulse={pulse} />
       ))}
     </MapContainer>
   );

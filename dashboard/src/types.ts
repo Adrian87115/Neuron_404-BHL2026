@@ -45,7 +45,10 @@ export interface DisasterEvent {
   conflict_flag: boolean | string | null;
   steps: EventStep[];
   citations: Citation[];
-  /** Optional: drone IDs the bridge credits with finding this event. Defaults to []. */
+  /**
+   * Optional: who found this event. The bridge sends one string (a drone ID such as
+   * "D-02", or a source such as "RADIO_DISPATCH"); arrays are accepted too. Defaults to [].
+   */
   discovered_by: string[];
 }
 
@@ -57,6 +60,8 @@ export interface TrailPoint {
   offline?: boolean;
   /** Optional link quality at this point, 0–100. */
   signal_pct?: number;
+  /** Optional free-text note from the drone (e.g. "Link lost, recording onboard"). */
+  note?: string;
 }
 
 export interface Drone {
@@ -144,7 +149,7 @@ export type Selection =
 
 // ---- Derived, map-side overlay types (computed in src/map/overlays.ts) ----
 
-/** Events close enough together to be treated as one structure. */
+/** Events at exactly the same [lat, lng] (e.g. different floors of one building). */
 export interface FloorStack {
   /** Stable key: sorted member event IDs. */
   id: string;
@@ -153,9 +158,11 @@ export interface FloorStack {
   events: DisasterEvent[];
 }
 
-/** A fresh swarm discovery, shown as a ripple on the event for a few seconds. */
+/** A new event ID since the previous poll, shown as a radar ping for a few seconds. */
 export interface DiscoveryPulse {
   eventId: string;
+  coords: LatLng;
+  /** Who found it: discovered_by, else the drone assigned to it / that lists it in found_history. */
   droneIds: string[];
   /** Date.now() when the discovery was first seen. */
   at: number;

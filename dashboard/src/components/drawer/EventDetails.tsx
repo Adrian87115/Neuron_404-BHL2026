@@ -1,7 +1,7 @@
 import { CheckCircle2, Circle, ImageOff, Layers, MapPin, ShieldAlert, Clock, Radar } from 'lucide-react';
 import type { DisasterEvent, Drone } from '../../types';
 import { DroneIcon, TONE_COLOR, corroborationTone, hazardIcon } from '../../map/icons';
-import { floorRank, freshnessTone, isStale } from '../../map/overlays';
+import { freshnessTone, isStale } from '../../map/overlays';
 import { formatFloorShort } from '../EventMarker';
 import { Badge, Metric, ProgressBar, Section, formatCoords, formatLabel } from '../ui';
 
@@ -50,7 +50,7 @@ function ConflictBanner({ flag }: { flag: DisasterEvent['conflict_flag'] }) {
 }
 
 export interface EventRelated {
-  /** Other events in the same structure, highest floor first. */
+  /** Every event at this exact location, this one included, highest floor first. */
   colocated: DisasterEvent[];
   /** Drones that found this event (Drone, or a bare ID when the drone is not in state). */
   foundBy: (Drone | string)[];
@@ -63,35 +63,42 @@ export interface EventDetailsProps {
   onOpenDrone?: (id: string) => void;
 }
 
-function SameStructure({ event, colocated, onOpenEvent }: { event: DisasterEvent; colocated: DisasterEvent[]; onOpenEvent?: (id: string) => void }) {
-  if (colocated.length === 0) return null;
-  const all = [...colocated, event].sort((a, b) => floorRank(b.floor_level) - floorRank(a.floor_level));
+/**
+ * Floor/event switcher shown at the very top of the drawer when the selected
+ * event shares its exact [lat, lng] with others (a compound map marker).
+ * `colocated` includes the event itself, highest floor first.
+ */
+function FloorSwitcher({ event, colocated, onOpenEvent }: { event: DisasterEvent; colocated: DisasterEvent[]; onOpenEvent?: (id: string) => void }) {
+  if (colocated.length < 2) return null;
   return (
-    <Section title="Same structure" aside={<span className="section-count">{all.length} floors</span>}>
-      <ul className="floor-stack-list">
-        {all.map((e) => {
-          const self = e.id === event.id;
-          const HazardIcon = hazardIcon(e.hazard_type);
+    <nav className="floor-switcher" aria-label="Events at this location">
+      <span className="floor-switcher-head">
+        <Layers size={13} aria-hidden /> {colocated.length} events at this location
+      </span>
+      <div className="floor-switcher-options">
+        {colocated.map((e) => {
+          const current = e.id === event.id;
           return (
-            <li key={e.id}>
-              <button
-                type="button"
-                className={`floor-row${self ? ' is-self' : ''}`}
-                disabled={self || !onOpenEvent}
-                onClick={() => onOpenEvent?.(e.id)}
-              >
-                <span className="floor-tag" style={{ background: TONE_COLOR[corroborationTone(e.corroboration_state)] }}>
-                  {e.floor_level === null || e.floor_level === '' ? '?' : formatFloorShort(e.floor_level)}
-                </span>
-                <HazardIcon size={14} aria-hidden />
-                <span className="floor-title">{e.title}</span>
-                <span className={`floor-fresh tone-${freshnessTone(e.freshness_pct)}`}>{Math.round(e.freshness_pct)}%</span>
-              </button>
-            </li>
+            <button
+              key={e.id}
+              type="button"
+              className={`floor-option${current ? ' is-current' : ''}`}
+              data-event-id={e.id}
+              aria-pressed={current}
+              disabled={!onOpenEvent}
+              onClick={() => !current && onOpenEvent?.(e.id)}
+              title={`${formatFloor(e.floor_level)} · ${e.title} · ${e.id}`}
+            >
+              <span className="floor-tag" style={{ background: TONE_COLOR[corroborationTone(e.corroboration_state)] }}>
+                {e.floor_level === null || e.floor_level === '' ? '?' : formatFloorShort(e.floor_level)}
+              </span>
+              <span className="floor-title">{e.title}</span>
+              <span className={`floor-fresh tone-${freshnessTone(e.freshness_pct)}`}>{Math.round(e.freshness_pct)}%</span>
+            </button>
           );
         })}
-      </ul>
-    </Section>
+      </div>
+    </nav>
   );
 }
 
@@ -132,6 +139,8 @@ export function EventDetails({ event, related, onOpenEvent, onOpenDrone }: Event
 
   return (
     <div className="drawer-body">
+      {related && <FloorSwitcher event={event} colocated={related.colocated} onOpenEvent={onOpenEvent} />}
+
       <div className="drawer-hero">
         <span className="hero-icon" style={{ background: TONE_COLOR[tone] }}>
           <Icon size={22} color="#fff" aria-hidden />
@@ -168,7 +177,6 @@ export function EventDetails({ event, related, onOpenEvent, onOpenDrone }: Event
 
       <EventPhotoPlaceholder event={event} />
 
-      {related && <SameStructure event={event} colocated={related.colocated} onOpenEvent={onOpenEvent} />}
       {related && <SwarmDiscovery foundBy={related.foundBy} onOpenDrone={onOpenDrone} />}
 
       {event.discipline_tags.length > 0 && (

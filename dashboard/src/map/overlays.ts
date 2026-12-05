@@ -1,28 +1,15 @@
 // Pure helpers that turn bridge state into map overlay geometry.
 // No React or Leaflet here, so they're cheap to unit test and reuse.
 
-import type { DisasterEvent, Drone, FloorStack, LatLng, TrailPoint } from '../types';
+import type { DisasterEvent, Drone, FloorStack, LatLng } from '../types';
 import type { Tone } from './icons';
 
-/** Events closer than this (metres) are drawn as one floor stack. */
-export const FLOOR_STACK_RADIUS_M = 15;
+/** Events whose coords match to this many decimals (~0.1 m) form one compound stack. */
+export const COLOCATION_DECIMALS = 6;
 /** Scan footprint used when a drone doesn't report scan_radius_m. */
-export const DEFAULT_SCAN_RADIUS_M = 60;
-/** Most trail segments drawn per drone (older points are decimated). */
-export const MAX_TRAIL_SEGMENTS = 60;
-
-// ---- Geometry -----------------------------------------------------------------
-
-const EARTH_R = 6371008.8;
-
-export function distanceMeters([lat1, lng1]: LatLng, [lat2, lng2]: LatLng): number {
-  const toRad = Math.PI / 180;
-  const dLat = (lat2 - lat1) * toRad;
-  const dLng = (lng2 - lng1) * toRad;
-  const a =
-    Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) * Math.sin(dLng / 2) ** 2;
-  return 2 * EARTH_R * Math.asin(Math.min(1, Math.sqrt(a)));
-}
+export const DEFAULT_SCAN_RADIUS_M = 150;
+/** Most breadcrumb dots on a selected drone's trail that get a permanent time label. */
+export const MAX_BREADCRUMB_LABELS = 4;
 
 // ---- Floors & stacks ------------------------------------------------------------
 
@@ -40,47 +27,68 @@ export function floorRank(floor: DisasterEvent['floor_level']): number {
   return -999;
 }
 
+export function colocationKey([lat, lng]: LatLng): string {
+  return `${lat.toFixed(COLOCATION_DECIMALS)},${lng.toFixed(COLOCATION_DECIMALS)}`;
+}
+
 /**
- * Greedy proximity grouping. Events within FLOOR_STACK_RADIUS_M of a stack's
- * first member join that stack. Returns singletons and stacks separately.
+ * Groups events that share exactly the same [lat, lng] (e.g. floors of one
+ * building). Returns singletons and stacks separately; stacks list the
+ * highest floor first.
  */
-export function groupFloorStacks(
-  events: DisasterEvent[],
-  radiusM = FLOOR_STACK_RADIUS_M,
-): { singles: DisasterEvent[]; stacks: FloorStack[] } {
-  const ordered = [...events].sort((a, b) => a.id.localeCompare(b.id));
-  const groups: { anchor: LatLng; members: DisasterEvent[] }[] = [];
-  for (const ev of ordered) {
-    const group = groups.find((g) => distanceMeters(g.anchor, ev.coords) <= radiusM);
-    if (group) group.members.push(ev);
-    else groups.push({ anchor: ev.coords, members: [ev] });
+export function groupFloorStacks(events: DisasterEvent[]): { singles: DisasterEvent[]; stacks: FloorStack[] } {
+  const groups = new Map<string, DisasterEvent[]>();
+  for (const ev of [...events].sort((a, b) => a.id.localeCompare(b.id))) {
+    const key = colocationKey(ev.coords);
+    const list = groups.get(key);
+    if (list) list.push(ev);
+    else groups.set(key, [ev]);
   }
 
   const singles: DisasterEvent[] = [];
   const stacks: FloorStack[] = [];
-  for (const g of groups) {
-    if (g.members.length === 1) {
-      singles.push(g.members[0]);
+  for (const members of groups.values()) {
+    if (members.length === 1) {
+      singles.push(members[0]);
       continue;
     }
-    const lat = g.members.reduce((s, e) => s + e.coords[0], 0) / g.members.length;
-    const lng = g.members.reduce((s, e) => s + e.coords[1], 0) / g.members.length;
     stacks.push({
-      id: g.members.map((e) => e.id).join('|'),
-      coords: [lat, lng],
-      events: [...g.members].sort((a, b) => floorRank(b.floor_level) - floorRank(a.floor_level)),
+      id: members.map((e) => e.id).join('|'),
+      coords: members[0].coords,
+      events: sortByFloor(members),
     });
   }
   return { singles, stacks };
 }
 
-/** Event IDs sharing a structure with `eventId` (excluding itself), highest floor first. */
+/** Highest floor first; ties keep ID order. */
+export function sortByFloor(events: DisasterEvent[]): DisasterEvent[] {
+  return [...events].sort((a, b) => floorRank(b.floor_level) - floorRank(a.floor_level) || a.id.localeCompare(b.id));
+}
+
+/** All events at exactly the same point as `eventId`, including itself, highest floor first. */
 export function colocatedEvents(eventId: string, events: DisasterEvent[]): DisasterEvent[] {
   const self = events.find((e) => e.id === eventId);
   if (!self) return [];
-  return events
-    .filter((e) => e.id !== eventId && distanceMeters(e.coords, self.coords) <= FLOOR_STACK_RADIUS_M)
-    .sort((a, b) => floorRank(b.floor_level) - floorRank(a.floor_level));
+  const key = colocationKey(self.coords);
+  return sortByFloor(events.filter((e) => colocationKey(e.coords) === key));
+}
+
+// ---- Corroboration ----------------------------------------------------------------
+
+export type CorroborationPhase = 'unverified' | 'scanning' | 'confirmed' | 'conflict';
+
+/**
+ * Coarse phase of a corroboration_state string, e.g. the bridge's
+ * "unverified_ring" → unverified, "scanning" → scanning, "confirmed" → confirmed.
+ */
+export function corroborationPhase(state: string): CorroborationPhase {
+  const s = state.toLowerCase();
+  if (/(conflict|disput|contradict)/.test(s)) return 'conflict';
+  if (/(unverif|unconfirm|not.?confirm|unknown|report|tip|rumou?r)/.test(s)) return 'unverified';
+  if (/(confirm|corroborated|verified|resolved)/.test(s)) return 'confirmed';
+  if (/(scan|analy|verifying|corroborating|progress|partial|pending|single|likely|probable)/.test(s)) return 'scanning';
+  return 'unverified';
 }
 
 // ---- Freshness ------------------------------------------------------------------
@@ -102,6 +110,7 @@ export function isStale(pct: number): boolean {
 
 /** eventId → drone IDs that found it (found_history ∪ discovered_by). */
 export function swarmIndex(events: DisasterEvent[], drones: Drone[]): Map<string, string[]> {
+  const droneIds = new Set(drones.map((d) => d.id));
   const index = new Map<string, Set<string>>();
   const add = (eventId: string, droneId: string) => {
     let set = index.get(eventId);
@@ -109,7 +118,8 @@ export function swarmIndex(events: DisasterEvent[], drones: Drone[]): Map<string
     set.add(droneId);
   };
   for (const d of drones) for (const id of d.found_history) add(id, d.id);
-  for (const e of events) for (const id of e.discovered_by) add(e.id, id);
+  // discovered_by can name a non-drone source (e.g. "RADIO_DISPATCH"): count drones only.
+  for (const e of events) for (const id of e.discovered_by) if (droneIds.has(id)) add(e.id, id);
   const out = new Map<string, string[]>();
   for (const [k, v] of index) out.set(k, [...v].sort());
   return out;
@@ -119,54 +129,31 @@ export function isDroneOffline(drone: Drone): boolean {
   return /(offline|lost|no.?link|disconnect|comms)/i.test(drone.status);
 }
 
-export function isDroneScanning(drone: Drone): boolean {
-  return /(scan|search|survey|sweep|recon|map)/i.test(drone.status);
+/** Active = flying with a link (anything not offline). Gets a scan-radius circle. */
+export function isDroneActive(drone: Drone): boolean {
+  return !isDroneOffline(drone);
 }
 
-// ---- Trails -------------------------------------------------------------------
-
-export interface TrailSegment {
-  key: string;
-  points: LatLng[];
-  /** 0 (oldest) → 1 (newest); drives the fade. */
-  age: number;
-  offline: boolean;
+/** Who to credit for a new event: discovered_by, else the drone assigned to it, else found_history. */
+export function discoveryCredit(event: DisasterEvent, drones: Drone[]): string[] {
+  if (event.discovered_by.length > 0) return event.discovered_by;
+  const assigned = drones.filter((d) => d.assigned_event_id === event.id).map((d) => d.id);
+  if (assigned.length > 0) return assigned;
+  return drones.filter((d) => d.found_history.includes(event.id)).map((d) => d.id);
 }
 
-/** Keep at most `max` points, always including the first and last. */
-function decimate(points: TrailPoint[], max: number): TrailPoint[] {
-  if (points.length <= max) return points;
-  const step = (points.length - 1) / (max - 1);
-  return Array.from({ length: max }, (_, i) => points[Math.round(i * step)]);
+export function hasReplayTrail(drone: Drone): boolean {
+  return drone.offline_replay_trail.length > 0;
 }
 
-/**
- * Splits a drone's replay trail into short segments ending at its current
- * position, so each can be faded by age and dashed when recorded offline.
- */
-export function trailSegments(drone: Drone): TrailSegment[] {
-  const raw = drone.offline_replay_trail;
-  if (raw.length === 0) return [];
-  const pts = decimate(raw, MAX_TRAIL_SEGMENTS + 1);
-  const droneOffline = isDroneOffline(drone);
-  // Join the newest trail point to the live (or last-known) position.
-  const path: TrailPoint[] = [...pts, { coords: drone.coords, offline: droneOffline }];
-  const n = path.length - 1;
-  const segments: TrailSegment[] = [];
-  for (let i = 0; i < n; i++) {
-    const a = path[i];
-    const b = path[i + 1];
-    if (a.coords[0] === b.coords[0] && a.coords[1] === b.coords[1]) continue;
-    segments.push({
-      key: `${drone.id}:${i}`,
-      points: [a.coords, b.coords],
-      age: n <= 1 ? 1 : i / (n - 1),
-      offline: Boolean(b.offline) || (droneOffline && i === n - 1),
-    });
-  }
-  return segments;
+/** Indices of trail points that get a permanent time label: first, last and evenly spaced ones. */
+export function breadcrumbLabelIndices(count: number, max = MAX_BREADCRUMB_LABELS): Set<number> {
+  if (count <= max) return new Set(Array.from({ length: count }, (_, i) => i));
+  const step = (count - 1) / (max - 1);
+  return new Set(Array.from({ length: max }, (_, i) => Math.round(i * step)));
 }
 
-export function trailHasOfflineReplay(drone: Drone): boolean {
-  return isDroneOffline(drone) || drone.offline_replay_trail.some((p) => p.offline);
+/** "T+44s", matching the TopBar SIM TIME format. */
+export function formatSimSeconds(t: number | undefined): string | null {
+  return t === undefined ? null : `T+${Math.max(0, Math.round(t))}s`;
 }

@@ -8,6 +8,7 @@ import {
   Flame,
   HardHat,
   HeartPulse,
+  Layers,
   Radiation,
   TriangleAlert,
   Truck,
@@ -53,7 +54,7 @@ export function corroborationTone(state: string): Tone {
   const s = state.toLowerCase();
   if (/(conflict|disput|contradict)/.test(s)) return 'purple';
   if (/(confirm|corroborat|verified)/.test(s) && !/(un|not)/.test(s)) return 'red';
-  if (/(partial|pending|single|likely|probable)/.test(s)) return 'amber';
+  if (/(scan|analy|verifying|partial|pending|single|likely|probable)/.test(s)) return 'amber';
   if (/(resolved|cleared|closed|false)/.test(s)) return 'green';
   return 'gray';
 }
@@ -89,7 +90,7 @@ export function batteryTone(pct: number): Tone {
   return 'green';
 }
 
-export { DroneIcon };
+export { DroneIcon, Layers as LayersIcon };
 
 /** Icons used inside Leaflet divIcons (which need plain HTML strings). */
 const MARKER_ICONS: LucideIcon[] = [
@@ -102,6 +103,7 @@ const MARKER_ICONS: LucideIcon[] = [
   HeartPulse,
   TriangleAlert,
   DroneIcon,
+  Layers,
 ];
 const MARKER_ICON_SIZE = 17;
 const MARKER_STROKE = 2.25;

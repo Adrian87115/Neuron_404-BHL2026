@@ -467,22 +467,40 @@ code {
 }
 
 /* ---------- Overlay details (Task 3) ---------- */
-.floor-stack-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
+.floor-switcher {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 -8px;
+  padding: 8px;
+  border-radius: 10px;
+  background: #f1f3f4;
+}
+
+.floor-switcher-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 2px;
+  color: #5f6368;
+  font: 700 10.5px var(--font);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.floor-switcher-options {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-.floor-row {
+.floor-option {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 5px 8px 5px 5px;
-  border: none;
+  padding: 4px 8px 4px 4px;
+  border: 1px solid transparent;
   border-radius: 8px;
   background: none;
   color: #5f6368;
@@ -490,16 +508,24 @@ code {
   text-align: left;
 }
 
-.floor-row:hover:not(:disabled) {
-  background: #f1f3f4;
+.floor-option:hover:not(.is-current):not(:disabled) {
+  background: #fff;
 }
 
-.floor-row:disabled {
+.floor-option:focus-visible {
+  outline: 2px solid #1a73e8;
+  outline-offset: 1px;
+}
+
+.floor-option.is-current {
+  border-color: #aecbfa;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(60, 64, 67, 0.18);
   cursor: default;
 }
 
-.floor-row.is-self {
-  background: #e8f0fe;
+.floor-option:disabled {
+  cursor: default;
 }
 
 .floor-tag {
@@ -522,7 +548,7 @@ code {
   text-overflow: ellipsis;
 }
 
-.floor-row.is-self .floor-title {
+.floor-option.is-current .floor-title {
   font-weight: 600;
 }
 

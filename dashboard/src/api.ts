@@ -161,8 +161,8 @@ function event(v: unknown): DisasterEvent | null {
       typeof v.conflict_flag === 'boolean' || typeof v.conflict_flag === 'string' ? v.conflict_flag : null,
     steps: arr(v.steps).map(step),
     citations: arr(v.citations).map(citation),
-    discovered_by: arr(v.discovered_by)
-      .map((d) => (isObj(d) ? str(d.drone_id ?? d.id) : str(d)))
+    discovered_by: (typeof v.discovered_by === 'string' ? [v.discovered_by] : arr(v.discovered_by))
+      .map((d) => (isObj(d) ? str(d.drone_id ?? d.id) : str(d)).trim())
       .filter(Boolean),
   };
 }
@@ -182,11 +182,16 @@ function trailPoint(v: unknown): TrailPoint | null {
   const coords = latLng(v.coords) ?? latLng(v);
   if (!coords) return null;
   const signal = optNum(v.signal_pct);
+  const note = str(v.note).trim() || undefined;
+  // The bridge marks onboard recording only in the note text, e.g. "Offline, recording onboard".
+  const noteSaysOffline = note !== undefined && /(offline|link lost|onboard)/i.test(note) && !/restored/i.test(note);
   return {
     coords,
     t: optNum(v.t ?? v.sim_time ?? v.time),
-    offline: v.offline === true || v.link === 'offline' || v.status === 'offline' ? true : undefined,
+    offline:
+      v.offline === true || v.link === 'offline' || v.status === 'offline' || noteSaysOffline ? true : undefined,
     signal_pct: signal === undefined ? undefined : Math.min(100, Math.max(0, signal)),
+    note,
   };
 }
 

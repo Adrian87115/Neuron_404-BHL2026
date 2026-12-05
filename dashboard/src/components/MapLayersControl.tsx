@@ -33,18 +33,21 @@ export function useMapLayers(): [MapLayers, (next: MapLayers) => void] {
 }
 
 const TOGGLES: { key: keyof MapLayers; label: string; swatch: string }[] = [
-  { key: 'trails', label: 'Recon trails', swatch: 'trail' },
+  { key: 'trails', label: 'Recon trail (selected drone)', swatch: 'trail' },
   { key: 'swarmLinks', label: 'Swarm tasking links', swatch: 'link' },
-  { key: 'scanRadius', label: 'Scan footprints', swatch: 'scan' },
-  { key: 'floorStacks', label: 'Group floor stacks', swatch: 'stack' },
+  { key: 'scanRadius', label: 'Drone scan radius (~150 m)', swatch: 'scan' },
+  { key: 'floorStacks', label: 'Group co-located events', swatch: 'stack' },
 ];
 
 const LEGEND: { swatch: string; label: string }[] = [
-  { swatch: 'fresh', label: 'Freshness ring (drains as reports age)' },
+  { swatch: 'unverified', label: 'Unverified report (dashed ring)' },
+  { swatch: 'scanning', label: 'Drone scanning (arc = scan progress)' },
+  { swatch: 'fresh', label: 'Freshness (inner ring drains with age)' },
   { swatch: 'stale', label: 'Stale hazard (< 15% fresh)' },
+  { swatch: 'compound', label: 'Several events at one spot (N EVENTS)' },
+  { swatch: 'ripple', label: 'New discovery ping (NEW · D-01)' },
   { swatch: 'swarm', label: 'Drones that found the event' },
-  { swatch: 'ripple', label: 'New swarm discovery' },
-  { swatch: 'offline', label: 'Trail recorded offline (replayed)' },
+  { swatch: 'offline', label: 'Recon trail with timestamped breadcrumbs' },
   { swatch: 'lkp', label: 'Drone link lost: last known position' },
 ];
 

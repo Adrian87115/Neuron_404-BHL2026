@@ -2,7 +2,7 @@ import { Fragment, memo } from 'react';
 import { Circle, Polyline } from 'react-leaflet';
 import type { DisasterEvent, Drone } from '../types';
 import { TONE_COLOR, droneStatusTone } from '../map/icons';
-import { DEFAULT_SCAN_RADIUS_M, isDroneOffline, isDroneScanning } from '../map/overlays';
+import { DEFAULT_SCAN_RADIUS_M, isDroneActive, isDroneOffline } from '../map/overlays';
 import type { OverlayEmphasis } from './DroneTrail';
 
 export interface SwarmOverlayProps {
@@ -16,9 +16,10 @@ export interface SwarmOverlayProps {
 const ALPHA: Record<OverlayEmphasis, number> = { dim: 0.3, normal: 0.8, strong: 1 };
 
 /**
- * Autonomous swarm layer: a dashed tasking line from each drone to its
- * assigned event, and a sensor footprint around drones that are scanning.
- * Drawn on the shared canvas renderer and non-interactive.
+ * Autonomous swarm layer: a subtle scan-radius circle (~150 m, or the drone's
+ * scan_radius_m) around every active drone, and a dotted tasking line from each
+ * drone to its assigned event. Drawn on the shared canvas renderer and
+ * non-interactive.
  */
 function SwarmOverlayImpl({ drones, events, showLinks, showScan, emphasisFor }: SwarmOverlayProps) {
   const byId = new Map(events.map((e) => [e.id, e]));
@@ -31,18 +32,17 @@ function SwarmOverlayImpl({ drones, events, showLinks, showScan, emphasisFor }: 
         const target = d.assigned_event_id ? byId.get(d.assigned_event_id) : undefined;
         return (
           <Fragment key={d.id}>
-            {showScan && isDroneScanning(d) && !offline && (
+            {showScan && isDroneActive(d) && (
               <Circle
                 center={d.coords}
                 radius={d.scan_radius_m ?? DEFAULT_SCAN_RADIUS_M}
                 interactive={false}
                 pathOptions={{
                   color,
-                  weight: 1.25,
-                  opacity: 0.55 * a,
-                  dashArray: '4 4',
+                  weight: 1,
+                  opacity: 0.35 * a,
                   fillColor: color,
-                  fillOpacity: 0.08 * a,
+                  fillOpacity: 0.06 * a,
                 }}
               />
             )}

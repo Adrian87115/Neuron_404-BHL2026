@@ -1,131 +1,74 @@
 import { memo, useMemo } from 'react';
 import L from 'leaflet';
 import { Marker, Tooltip } from 'react-leaflet';
-import type { DiscoveryPulse, FloorStack, Lens } from '../types';
-import { TONE_COLOR, corroborationTone, escapeHtml, hazardIcon, iconMarkup } from '../map/icons';
-import { isStale } from '../map/overlays';
+import type { FloorStack, Lens } from '../types';
+import { LayersIcon, TONE_COLOR, corroborationTone, iconMarkup } from '../map/icons';
 import { DIMMED_OPACITY, eventOpacity } from '../lens';
-import { formatFloorShort, freshnessVars, quantizePct } from './EventMarker';
+import { formatFloorShort, phaseLabel } from './EventMarker';
 import './markers.css';
 
 export interface FloorStackMarkerProps {
   stack: FloorStack;
   lens: Lens;
   selectedEventId: string | null;
-  swarm: Map<string, string[]>;
-  pulses: Map<string, DiscoveryPulse>;
   onSelect: (eventId: string) => void;
 }
 
-/** Rows shown before collapsing into "+N more". */
-const MAX_ROWS = 5;
-const WIDTH = 112;
-const HEAD_H = 22;
-const ROW_H = 24;
-const TAIL_H = 9;
+const SIZE: L.PointTuple = [64, 62];
+const ANCHOR: L.PointTuple = [32, 59];
+/** Most state dots shown in the count badge. */
+const MAX_DOTS = 6;
 
 /**
- * Co-located events (same structure, different floors) drawn as one vertical
- * stack, highest floor on top. Each floor row opens its own event.
+ * Compound marker for events at exactly the same [lat, lng] (e.g. floors of
+ * one building): a stacked pin with an "N EVENTS" badge and one state dot per
+ * event. Clicking opens the selected member (or the top floor); the drawer's
+ * floor/event switcher moves between members.
  */
-function FloorStackMarkerImpl({ stack, lens, selectedEventId, swarm, pulses, onSelect }: FloorStackMarkerProps) {
-  const shown = stack.events.slice(0, MAX_ROWS);
-  const hidden = stack.events.length - shown.length;
-
-  // Everything that changes the icon, as one string, so useMemo can compare cheaply.
-  const signature = shown
-    .map((e) =>
-      [
-        e.id,
-        e.floor_level,
-        e.hazard_type,
-        e.corroboration_state,
-        quantizePct(e.freshness_pct),
-        Boolean(e.conflict_flag),
-        swarm.get(e.id)?.length ?? 0,
-        pulses.has(e.id),
-        eventOpacity(e, lens),
-        e.id === selectedEventId,
-      ].join('~'),
-    )
-    .join('|');
-
-  const anySelected = stack.events.some((e) => e.id === selectedEventId);
-  const anyNew = stack.events.some((e) => pulses.has(e.id));
-  const allDimmed = stack.events.every((e) => eventOpacity(e, lens) < 1);
+function FloorStackMarkerImpl({ stack, lens, selectedEventId, onSelect }: FloorStackMarkerProps) {
+  const selectedMember = stack.events.find((e) => e.id === selectedEventId) ?? null;
+  const anyMatch = stack.events.some((e) => eventOpacity(e, lens) === 1);
+  const tones = stack.events.slice(0, MAX_DOTS).map((e) => TONE_COLOR[corroborationTone(e.corroboration_state)]);
+  const count = stack.events.length;
+  const tonesKey = tones.join(',');
 
   const icon = useMemo(() => {
-    const rows = shown
-      .map((e) => {
-        const tone = TONE_COLOR[corroborationTone(e.corroboration_state)];
-        const fresh = quantizePct(e.freshness_pct);
-        const count = swarm.get(e.id)?.length ?? 0;
-        const cls = [
-          'stack-row',
-          e.id === selectedEventId && 'is-selected',
-          eventOpacity(e, lens) < 1 && 'is-dimmed',
-          isStale(e.freshness_pct) && 'is-stale',
-          pulses.has(e.id) && 'is-new',
-        ]
-          .filter(Boolean)
-          .join(' ');
-        const floor = e.floor_level === null || e.floor_level === '' ? '?' : formatFloorShort(e.floor_level);
-        return (
-          `<div class="${cls}" data-event-id="${escapeHtml(e.id)}" title="${escapeHtml(e.title)}" style="--pin:${tone};${freshnessVars(fresh)}">` +
-          `<span class="stack-floor">${escapeHtml(floor)}</span>` +
-          `<span class="stack-glyph">${iconMarkup(hazardIcon(e.hazard_type))}</span>` +
-          `<span class="stack-fresh"><i></i></span>` +
-          (e.conflict_flag ? '<span class="stack-flag">!</span>' : '') +
-          (count > 0 ? `<span class="stack-count">${count}</span>` : '') +
-          `</div>`
-        );
-      })
+    const dots = tonesKey
+      .split(',')
+      .map((c) => `<i style="background:${c}"></i>`)
       .join('');
-    const more = hidden > 0 ? `<div class="stack-more" data-event-id="${escapeHtml(stack.events[MAX_ROWS].id)}">+${hidden} more</div>` : '';
     const html =
-      `<div class="stack-marker${anySelected ? ' is-selected' : ''}${anyNew ? ' is-discovering' : ''}${allDimmed ? ' all-dimmed' : ''}">` +
-      `<div class="stack-card">` +
-      `<div class="stack-head">${iconMarkup(hazardIcon('building'))}<span>${stack.events.length} floors</span></div>` +
-      rows +
-      more +
-      `</div><div class="stack-tail"></div></div>`;
-    const height = HEAD_H + shown.length * ROW_H + (hidden > 0 ? 18 : 0) + TAIL_H + 6;
-    return L.divIcon({
-      html,
-      className: 'stack-icon',
-      iconSize: [WIDTH, height],
-      iconAnchor: [WIDTH / 2, height],
-      tooltipAnchor: [0, -height],
-    });
-    // `signature` captures every per-row input used above.
-  }, [signature, hidden, anySelected, anyNew, allDimmed]);
+      `<div class="cmp-marker${selectedMember ? ' is-selected' : ''}">` +
+      `<div class="cmp-pin-back"></div>` +
+      `<div class="cmp-pin"><span class="evt-glyph">${iconMarkup(LayersIcon)}</span></div>` +
+      `<span class="cmp-count">${count} EVENTS<span class="cmp-dots">${dots}</span></span>` +
+      `</div>`;
+    return L.divIcon({ html, className: 'cmp-icon', iconSize: SIZE, iconAnchor: ANCHOR, tooltipAnchor: [0, -60] });
+  }, [count, tonesKey, selectedMember]);
 
-  const topId = stack.events[0].id;
-  const handlers = useMemo<L.LeafletEventHandlerFnMap>(
-    () => ({
-      click: (e: L.LeafletMouseEvent) => {
-        const target = e.originalEvent?.target as Element | null;
-        const row = target?.closest?.('[data-event-id]') as HTMLElement | null;
-        onSelect(row?.dataset.eventId ?? topId);
-      },
-    }),
-    [onSelect, topId],
-  );
+  const target = selectedMember?.id ?? stack.events[0].id;
+  const handlers = useMemo<L.LeafletEventHandlerFnMap>(() => ({ click: () => onSelect(target) }), [onSelect, target]);
+  const label = `${count} events at this location`;
 
   return (
     <Marker
       position={stack.coords}
       icon={icon}
-      opacity={allDimmed ? DIMMED_OPACITY : 1}
-      zIndexOffset={anySelected ? 1000 : anyNew ? 800 : allDimmed ? -200 : 50}
+      opacity={anyMatch ? 1 : DIMMED_OPACITY}
+      zIndexOffset={selectedMember ? 1000 : anyMatch ? 50 : -200}
       eventHandlers={handlers}
       keyboard
-      title={`${stack.events.length} co-located reports`}
-      alt={`${stack.events.length} co-located reports`}
+      title={label}
+      alt={label}
     >
       <Tooltip direction="top" className="map-tooltip" opacity={1}>
-        <span className="tt-title">Same structure · {stack.events.length} reports</span>
-        <span className="tt-meta">Click a floor to open it</span>
+        <span className="tt-title">{label}</span>
+        {stack.events.map((e) => (
+          <span key={e.id} className="tt-meta">
+            {e.floor_level === null || e.floor_level === '' ? '?' : formatFloorShort(e.floor_level)} · {e.title} ·{' '}
+            {phaseLabel(e)}
+          </span>
+        ))}
       </Tooltip>
     </Marker>
   );
