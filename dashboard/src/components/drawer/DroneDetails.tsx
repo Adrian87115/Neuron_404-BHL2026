@@ -1,0 +1,105 @@
+import { ArrowUpRight, Battery, History, MapPin, Route } from 'lucide-react';
+import type { DisasterEvent, Drone } from '../../types';
+import { DroneIcon, TONE_COLOR, batteryTone, droneStatusTone } from '../../map/icons';
+import { Badge, Metric, ProgressBar, Section, SignalMeter, formatCoords, formatLabel } from '../ui';
+
+export interface DroneDetailsProps {
+  drone: Drone;
+  events: DisasterEvent[];
+  onOpenEvent: (id: string) => void;
+}
+
+export function DroneDetails({ drone, events, onOpenEvent }: DroneDetailsProps) {
+  const tone = droneStatusTone(drone.status);
+  const eventTitle = (id: string) => events.find((e) => e.id === id)?.title;
+  const assignedTitle = drone.assigned_event_id ? eventTitle(drone.assigned_event_id) : undefined;
+
+  return (
+    <div className="drawer-body">
+      <div className="drawer-hero">
+        <span className="hero-icon is-drone" style={{ color: TONE_COLOR[tone], borderColor: TONE_COLOR[tone] }}>
+          <DroneIcon size={22} aria-hidden />
+        </span>
+        <div className="hero-text">
+          <h2 className="drawer-title">{drone.name}</h2>
+          <span className="drawer-id">{drone.id}</span>
+        </div>
+      </div>
+
+      <div className="chip-row">
+        <Badge tone={tone}>{formatLabel(drone.status)}</Badge>
+      </div>
+
+      <div className="metric-grid">
+        <Metric
+          label="Battery"
+          value={
+            <>
+              <Battery size={13} aria-hidden style={{ verticalAlign: -2, marginRight: 4 }} />
+              {Math.round(drone.battery_pct)}%
+            </>
+          }
+        >
+          <ProgressBar value={drone.battery_pct} tone={batteryTone(drone.battery_pct)} label="Battery" height={8} />
+        </Metric>
+        <Metric label="Signal" value={`${Math.round(drone.signal_pct)}%`}>
+          <div className="signal-row">
+            <SignalMeter value={drone.signal_pct} />
+            <ProgressBar
+              value={drone.signal_pct}
+              tone={drone.signal_pct < 25 ? 'red' : drone.signal_pct < 50 ? 'amber' : 'green'}
+              label="Signal"
+            />
+          </div>
+        </Metric>
+      </div>
+
+      <Section title="Assignment">
+        {drone.assigned_event_id ? (
+          <button type="button" className="link-card" onClick={() => onOpenEvent(drone.assigned_event_id!)}>
+            <span className="link-card-text">
+              <span className="link-card-title">{assignedTitle ?? drone.assigned_event_id}</span>
+              <span className="link-card-meta">{drone.assigned_event_id}</span>
+            </span>
+            <ArrowUpRight size={18} aria-hidden />
+          </button>
+        ) : (
+          <p className="empty-note">Not assigned to an event.</p>
+        )}
+      </Section>
+
+      <Section
+        title="Found history"
+        aside={<span className="section-count">{drone.found_history.length}</span>}
+      >
+        {drone.found_history.length === 0 ? (
+          <p className="empty-note">No events found yet.</p>
+        ) : (
+          <ul className="history-list">
+            {drone.found_history.map((id, i) => {
+              const title = eventTitle(id);
+              return (
+                <li key={`${id}-${i}`}>
+                  <button type="button" className="history-item" onClick={() => onOpenEvent(id)} disabled={!title}>
+                    <History size={14} aria-hidden />
+                    <span className="history-id">{id}</span>
+                    {title && <span className="history-title">{title}</span>}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Section>
+
+      <div className="meta-list">
+        <span>
+          <MapPin size={14} aria-hidden /> {formatCoords(drone.coords)}
+        </span>
+        <span>
+          <Route size={14} aria-hidden /> {drone.offline_replay_trail.length} trail points
+        </span>
+      </div>
+    </div>
+  );
+}
