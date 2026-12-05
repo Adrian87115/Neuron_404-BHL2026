@@ -8,7 +8,7 @@ import torch
 
 from drone_ai import DroneAI, OperatorCommand, SensorFrame, SystemConfig
 from flybrain.brain import BrainConfig, FlyBrain
-from flybrain.envs import PySimPatrolEnv, UnityPatrolEnv
+from flybrain.envs import PySimPatrolEnv
 from flybrain.optic_lobe import MOTION_TYPES, OpticLobe, load_connectome
 from flybrain.pilot import FlyBrainPilot, MushroomBodyNoveltyDetector
 from flybrain.regions import CentralComplex, MushroomBody
@@ -127,10 +127,19 @@ def test_pysim_env_and_brain_shapes(brain):
     assert np.isfinite(r).all()
 
 
-def test_unity_observation_layout_matches_csharp():
-    cs = (ROOT / "unity/Assets/Scripts/DronePatrolAgent.cs").read_text()
-    body = cs[cs.index("public override void CollectObservations"):cs.index("Vector4 ExpertAction")]
-    assert len(re.findall(r"sensor\.AddObservation\(", body)) == UnityPatrolEnv.VEC_DIM
+def test_unity_protocol_constants_match_csharp():
+    from flybrain import unity_bridge as ub
+
+    cs_path = ROOT.parents[1] / "Unity/Musca_BHL2026/Assets/Scripts/DroneTraining/DroneTrainingBridge.cs"
+    if not cs_path.exists():
+        pytest.skip("Unity project not next to this repository")
+    cs = cs_path.read_text()
+    const = lambda name: int(re.search(rf"\b{name}\s*=\s*(\d+)", cs).group(1))  # noqa: E731
+    assert const("ProtocolVersion") == ub.PROTOCOL_VERSION
+    assert const("StateBytes") == ub.STATE.size
+    assert (const("ModeMove"), const("ModePlaceAgl"), const("ModePlace"), const("ModeHold")) == \
+        (ub.MOVE, ub.PLACE_AGL, ub.PLACE, ub.HOLD)
+    assert f"public int port = {ub.DEFAULT_PORT};" in cs
 
 
 def test_pilot_flies_inside_drone_ai(brain):

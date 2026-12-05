@@ -22,7 +22,9 @@ Usage:
     python -m flybrain.train imitate --init checkpoints/vision.pt --out checkpoints/imitate.pt
     python -m flybrain.train ppo     --init checkpoints/imitate.pt --out checkpoints/ppo.pt
     python -m flybrain.train evaluate --init checkpoints/ppo.pt
-  add  --env unity --unity-exe path/to/Build.x86_64  to train in Unity.
+    python -m flybrain.train watch    --init checkpoints/ppo.pt --env unity   # just fly
+  add  --env unity  to train in the Unity scene (Musca_BHL2026): press Play in the
+  Editor when asked, or pass  --unity-exe path/to/MuscaTraining.x86_64  for a build.
 """
 from __future__ import annotations
 
@@ -294,7 +296,7 @@ def train_imitation(env, brain: FlyBrain, iters: int, steps_per_iter: int = 100,
                 loss.backward()
                 opt.step()
         minutes = steps_per_iter * env.dt * env.n / 60 if hasattr(env, "dt") else float("nan")
-        hist.append({"iter": it + 1, "beta": beta, "bc_loss": float(loss),
+        hist.append({"iter": it + 1, "beta": beta, "bc_loss": loss.item(),
                      "reward_per_step": rew / steps_per_iter, "waypoints_per_min": wps / minutes,
                      "failures": fails})
         log(f"[imitate] iter {it + 1}/{iters} beta {beta:.2f} bc_loss {loss.item():.4f} "
@@ -306,7 +308,7 @@ def train_imitation(env, brain: FlyBrain, iters: int, steps_per_iter: int = 100,
 def train_ppo(env, brain: FlyBrain, iters: int, horizon: int = 128, epochs: int = 4,
               minibatch: int = 512, lr: float = 3e-4, gamma: float = 0.99, lam: float = 0.95,
               clip: float = 0.2, ent_coef: float = 0.0, log=print) -> dict:
-    critic = Critic(brain.feature_dim, PRIVILEGED_DIM)
+    critic = Critic(brain.feature_dim, getattr(env, "privileged_dim", PRIVILEGED_DIM))
     opt = torch.optim.Adam([*brain.policy_parameters(), *critic.parameters()], lr=lr)
     obs, info = env.reset()
     o = to_torch(obs)
@@ -367,6 +369,40 @@ def train_ppo(env, brain: FlyBrain, iters: int, horizon: int = 128, epochs: int 
     return {"history": hist, "critic": critic.state_dict()}
 
 
+def watch(env, brain: FlyBrain, steps: int | None = None, log=print) -> dict:
+    """Fly the brain deterministically (e.g. in the Unity scene, to look at it); Ctrl+C stops."""
+    obs, info = env.reset()
+    o = to_torch(obs)
+    state = fresh_state(brain, o)
+    t, rew, wps, fails, found, n_finds = 0, 0.0, 0, 0, 0, 0
+    try:
+        while steps is None or t < steps:
+            with torch.no_grad():
+                state, feats, _ = brain.perceive(o, state)
+                action = brain.act(feats).numpy()
+            obs, reward, _, info = env.step(action)
+            o = to_torch(obs)
+            state = handle_resets(brain, state, o, info["reset"])
+            t += 1
+            rew += reward.mean()
+            wps += int(info.get("waypoint_reached", np.zeros(1)).sum())
+            fails += int(info.get("failed", np.zeros(1)).sum())
+            found += int(info.get("targets_found", np.zeros(1)).sum())
+            for f in info.get("finds", []):
+                n_finds += 1
+                log(f"[watch] drone {f['agent']} found {f['object']}: "
+                    + (f"hdjpeg {len(f['hdjpeg']) // 1024} KB, " if f["hdjpeg"] else "no hdjpeg attached, ")
+                    + f"{len(f['renders'])} renders" + (f" -> {f['path']}" if f.get("path") else ""))
+            if t % 200 == 0:
+                why = getattr(env, "crashes", None)
+                log(f"[watch] {t * env.dt:.0f} s: reward/step {rew / t:+.3f} waypoints {wps} "
+                    f"failures {fails}" + (f" {why}" if why else "") + f" targets seen {found}")
+    except KeyboardInterrupt:
+        pass
+    return {"steps": t, "reward_per_step": rew / max(t, 1), "waypoints": wps, "failures": fails,
+            "targets_seen": found, "finds": n_finds}
+
+
 # ----------------------------------------------------------- evaluation
 def evaluate(env, brain: FlyBrain | None, steps: int = 600) -> dict:
     """Deterministic rollout. brain=None evaluates the classical expert controller."""
@@ -395,10 +431,24 @@ def evaluate(env, brain: FlyBrain | None, steps: int = 600) -> dict:
 # ------------------------------------------------------------------ CLI
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("stage", choices=["vision-synthetic", "vision", "imitate", "ppo", "evaluate", "report"])
+    ap.add_argument("stage", choices=["vision-synthetic", "vision", "imitate", "ppo", "evaluate", "watch", "report"])
     ap.add_argument("--env", default="pysim", choices=["pysim", "unity"])
-    ap.add_argument("--unity-exe", default=None, help="Unity build; omit to attach to the Editor")
-    ap.add_argument("--n-envs", type=int, default=8)
+    ap.add_argument("--unity-exe", default=None, help="Unity build; omit to attach to the Editor (press Play)")
+    ap.add_argument("--unity-port", type=int, default=5150, help="TCP port Unity connects to (DroneTrainingBridge.port)")
+    ap.add_argument("--unity-log", default=None, help="log file for a launched Unity build")
+    ap.add_argument("--xvfb", action="store_true", help="run the Unity build under xvfb-run (headless Linux)")
+    ap.add_argument("--obstacles", type=int, default=0,
+                    help="Unity: up to this many random poles (5-45 m tall) in the scene, e.g. 15 for PPO")
+    ap.add_argument("--n-envs", type=int, default=8, help="parallel drones (Unity: drones flying in the scene)")
+    ap.add_argument("--steps", type=int, default=None, help="evaluate / watch: number of control steps")
+    ap.add_argument("--patrol-alt", type=float, nargs=2, default=(15.0, 30.0), metavar=("MIN", "MAX"),
+                    help="Unity: patrol height above ground, metres (default 15 30)")
+    ap.add_argument("--air-start", action="store_true",
+                    help="Unity: start episodes at patrol height instead of on the ground launch pad")
+    ap.add_argument("--capture-dir", default=None,
+                    help="Unity: save finds (hdjpeg + 6 renders per found EventObject) here; watch defaults to ./captures")
+    ap.add_argument("--no-captures", action="store_true",
+                    help="Unity: do not render/send finds (faster training)")
     ap.add_argument("--iters", type=int, default=None)
     ap.add_argument("--extent", type=int, default=6)
     ap.add_argument("--init", default=None, help="checkpoint to start from")
@@ -420,16 +470,29 @@ def main(argv=None):
         save(brain, out, history=result["history"])
         print(f"saved {out}")
         return
-    env = (make_env("pysim", n_envs=a.n_envs, seed=a.seed) if a.env == "pysim"
-           else make_env("unity", file_name=a.unity_exe, seed=a.seed))
-
-    if a.stage == "evaluate":
-        res = {"fly_brain": evaluate(env, brain), "classical_expert": evaluate(env, None)}
-        print(json.dumps(res, indent=1))
-        return
-    default_iters = {"vision": 300, "imitate": 30, "ppo": 100}[a.stage]
-    fn = {"vision": train_vision, "imitate": train_imitation, "ppo": train_ppo}[a.stage]
-    result = fn(env, brain, a.iters or default_iters)
+    if a.env == "pysim":
+        env = make_env("pysim", n_envs=a.n_envs, seed=a.seed)
+    else:
+        capture_dir = a.capture_dir or ("captures" if a.stage == "watch" else None)
+        env = make_env("unity", file_name=a.unity_exe, n_envs=a.n_envs, port=a.unity_port, seed=a.seed,
+                       obstacles=a.obstacles, xvfb=a.xvfb, log_file=a.unity_log,
+                       capture=not a.no_captures, capture_dir=None if a.no_captures else capture_dir,
+                       alt_range=tuple(a.patrol_alt), ground_start=not a.air_start)
+    try:
+        if a.stage == "evaluate":
+            steps = a.steps or 600
+            res = {"fly_brain": evaluate(env, brain, steps), "classical_expert": evaluate(env, None, steps)}
+            print(json.dumps(res, indent=1))
+            return
+        if a.stage == "watch":
+            print(json.dumps(watch(env, brain, a.steps), indent=1))
+            return
+        default_iters = {"vision": 300, "imitate": 30, "ppo": 100}[a.stage]
+        fn = {"vision": train_vision, "imitate": train_imitation, "ppo": train_ppo}[a.stage]
+        result = fn(env, brain, a.iters or default_iters)
+    finally:
+        if hasattr(env, "close"):
+            env.close()
     out = a.out or f"checkpoints/{a.stage}.pt"
     save(brain, out, **{k: v for k, v in result.items() if k != "history"}, history=result["history"])
     print(f"saved {out}")
