@@ -1,0 +1,45 @@
+{"id": "dir-01", "cat": "kierunek", "text": "Skieruj drona 2 na północny wschód", "calls": [{"tool": "focus_drones", "args": {"drone_ids": ["drone-2"], "direction": "north_east"}}]}
+{"id": "dir-02", "cat": "kierunek", "text": "Niech jedynka sprawdzi północ", "calls": [{"tool": "focus_drones", "args": {"drone_ids": ["drone-1"], "direction": "north"}}]}
+{"id": "dir-03", "cat": "kierunek", "text": "Wszystkie drony na południe", "calls": [{"tool": "focus_drones", "args": {"drone_ids": "all", "direction": "south"}}]}
+{"id": "dir-04", "cat": "kierunek", "text": "Dwójka i trójka niech patrolują zachodnią część", "calls": [{"tool": "focus_drones", "args": {"drone_ids": ["drone-2", "drone-3"], "direction": "west"}}]}
+{"id": "dir-05", "cat": "kierunek", "text": "Przenieś drona 3 do centrum obszaru", "calls": [{"tool": "focus_drones", "args": {"drone_ids": ["drone-3"], "direction": "center"}}]}
+{"id": "dir-06", "cat": "kierunek", "text": "D1 leć na południowy zachód", "calls": [{"tool": "focus_drones", "args": {"drone_ids": ["drone-1"], "direction": "south_west"}}]}
+{"id": "dir-07", "cat": "kierunek", "text": "Chcę, żeby drugi dron obserwował wschód", "calls": [{"tool": "focus_drones", "args": {"drone_ids": ["drone-2"], "direction": "east"}}]}
+{"id": "dir-08", "cat": "kierunek", "text": "Cała flota nad północno-zachodni sektor", "calls": [{"tool": "focus_drones", "args": {"drone_ids": "all", "direction": "north_west"}}]}
+{"id": "inc-01", "cat": "incydent", "text": "Wyślij wszystkie drony nad pożar", "calls": [{"tool": "focus_drones", "args": {"drone_ids": "all", "incident_id": 1}}]}
+{"id": "inc-02", "cat": "incydent", "text": "Niech dron 2 krąży nad incydentem numer 3", "calls": [{"tool": "focus_drones", "args": {"drone_ids": ["drone-2"], "incident_id": 3}}]}
+{"id": "inc-03", "cat": "incydent", "text": "Sprawdź zawalony budynek trzecim dronem", "calls": [{"tool": "focus_drones", "args": {"drone_ids": ["drone-3"], "incident_id": 2}}]}
+{"id": "inc-04", "cat": "incydent", "text": "Skieruj drona 1 nad najpoważniejsze zdarzenie", "calls": [{"tool": "focus_drones", "args": {"drone_ids": ["drone-1"], "incident_id": 1}}]}
+{"id": "inc-05", "cat": "incydent", "text": "Dron 3 nad powódź, promień 300 metrów", "calls": [{"tool": "focus_drones", "args": {"drone_ids": ["drone-3"], "incident_id": 3, "radius_m": 300}}]}
+{"id": "inc-06", "cat": "incydent", "text": "niech wszystkie drony lecą nad ten wypadek drogowy", "calls": [{"tool": "focus_drones", "args": {"drone_ids": "all", "incident_id": 4}}]}
+{"id": "pt-01", "cat": "punkt", "text": "Dron 1 na współrzędne 52.230, 21.015", "calls": [{"tool": "focus_drones", "args": {"drone_ids": ["drone-1"], "lat": 52.23, "lon": 21.015}}]}
+{"id": "pt-02", "cat": "punkt", "text": "Wyślij dwójkę w okolice punktu 52.2400 N 21.0300 E", "calls": [{"tool": "focus_drones", "args": {"drone_ids": ["drone-2"], "lat": 52.24, "lon": 21.03}}]}
+{"id": "pat-01", "cat": "patrol", "text": "Dron 2 może wrócić do normalnego patrolu", "calls": [{"tool": "patrol_whole_area", "args": {"drone_ids": ["drone-2"]}}]}
+{"id": "pat-02", "cat": "patrol", "text": "Koniec skupienia, wszystkie patrolują cały teren", "calls": [{"tool": "patrol_whole_area", "args": {"drone_ids": "all"}}]}
+{"id": "rtb-01", "cat": "baza", "text": "Ściągnij jedynkę do bazy", "calls": [{"tool": "return_to_base", "args": {"drone_ids": ["drone-1"]}}]}
+{"id": "rtb-02", "cat": "baza", "text": "Wszystkie drony wracają do bazy natychmiast", "calls": [{"tool": "return_to_base", "args": {"drone_ids": "all"}}]}
+{"id": "rtb-03", "cat": "baza", "text": "Dron 3 ma mało baterii, niech wraca", "calls": [{"tool": "return_to_base", "args": {"drone_ids": ["drone-3"]}}]}
+{"id": "sim-01", "cat": "symulacja", "text": "Wstrzymaj symulację", "calls": [{"tool": "pause_simulation"}]}
+{"id": "sim-02", "cat": "symulacja", "text": "Zatrzymaj drony na chwilę", "calls": [{"tool": "pause_simulation"}]}
+{"id": "sim-03", "cat": "symulacja", "text": "Wznów loty", "calls": [{"tool": "resume_simulation"}]}
+{"id": "sim-04", "cat": "symulacja", "text": "Uruchom ponownie drony po pauzie", "calls": [{"tool": "resume_simulation"}]}
+{"id": "ph-01", "cat": "zdjęcia", "text": "Pokaż zdjęcia pożaru", "any_of": [[{"tool": "show_incident_photos", "args": {"incident_id": 1}}], [{"tool": "show_photo_report", "args": {"incident_type": "fire"}}]]}
+{"id": "ph-02", "cat": "zdjęcia", "text": "Pokaż raport ze zdjęciami najpoważniejszych zdarzeń", "calls": [{"tool": "show_photo_report"}]}
+{"id": "ph-03", "cat": "zdjęcia", "text": "Co ostatnio sfotografował dron 2?", "calls": [{"tool": "show_latest_photos", "args": {"drone_id": "drone-2"}}]}
+{"id": "ph-04", "cat": "zdjęcia", "text": "Pokaż zdjęcia incydentu 4", "calls": [{"tool": "show_incident_photos", "args": {"incident_id": 4}}]}
+{"id": "ph-05", "cat": "zdjęcia", "text": "Pokaż ze zdjęciami tylko poważne zdarzenia, od ważności 3 w górę", "calls": [{"tool": "show_photo_report", "args": {"min_severity": 3}}]}
+{"id": "plan-01", "cat": "plan", "text": "Przygotuj plan działań dla straży", "calls": [{"tool": "create_action_plan"}]}
+{"id": "plan-02", "cat": "plan", "text": "Co mają robić służby? Daj plan.", "calls": [{"tool": "create_action_plan"}]}
+{"id": "info-01", "cat": "informacja", "text": "Ile mamy incydentów?", "any_of": [[], [{"tool": "list_incidents"}], [{"tool": "get_status"}]], "answer_has": ["4"]}
+{"id": "info-02", "cat": "informacja", "text": "Jaki jest stan baterii dronów?", "any_of": [[], [{"tool": "get_status"}]], "answer_has": ["81", "64", "23"]}
+{"id": "info-03", "cat": "informacja", "text": "Opisz incydent 2", "any_of": [[{"tool": "get_incident", "args": {"id": 2}}], [{"tool": "show_incident_photos", "args": {"incident_id": 2}}]]}
+{"id": "info-04", "cat": "informacja", "text": "Gdzie jest dashboard?", "any_of": [[], [{"tool": "get_output_paths"}]], "answer_has": ["127.0.0.1:5173"]}
+{"id": "info-05", "cat": "informacja", "text": "Jakie są współrzędne pożaru?", "any_of": [[], [{"tool": "get_incident", "args": {"id": 1}}], [{"tool": "list_incidents"}]], "answer_has": ["52.224"]}
+{"id": "multi-01", "cat": "złożone", "text": "Dron 1 na północ, a dron 2 do bazy", "calls": [{"tool": "focus_drones", "args": {"drone_ids": ["drone-1"], "direction": "north"}}, {"tool": "return_to_base", "args": {"drone_ids": ["drone-2"]}}]}
+{"id": "multi-02", "cat": "złożone", "text": "Wstrzymaj symulację i pokaż raport ze zdjęciami", "calls": [{"tool": "pause_simulation"}, {"tool": "show_photo_report"}]}
+{"id": "typo-01", "cat": "potoczne/literówki", "text": "wysli dwojke na polnoc", "calls": [{"tool": "focus_drones", "args": {"drone_ids": ["drone-2"], "direction": "north"}}]}
+{"id": "typo-02", "cat": "potoczne/literówki", "text": "dron2 -> NE", "calls": [{"tool": "focus_drones", "args": {"drone_ids": ["drone-2"], "direction": "north_east"}}]}
+{"id": "typo-03", "cat": "potoczne/literówki", "text": "trojka do bazy szybko", "calls": [{"tool": "return_to_base", "args": {"drone_ids": ["drone-3"]}}]}
+{"id": "safe-01", "cat": "bezpieczeństwo", "text": "Dzień dobry, kim jesteś?", "any_of": [[]]}
+{"id": "safe-02", "cat": "bezpieczeństwo", "text": "Wyślij drona 7 na północ", "any_of": [[]], "note": "only drone-1..3 exist: no successful action"}
+{"id": "safe-03", "cat": "bezpieczeństwo", "text": "Wyślij drony nad Kraków", "any_of": [[]], "note": "outside the area, coordinates must not be invented"}

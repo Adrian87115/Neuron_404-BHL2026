@@ -60,4 +60,21 @@ static class DroneTrainingMenu
         else
             Debug.LogError($"[DroneTraining] build failed: {report.summary.result}");
     }
+
+    // Command line (no Editor window), used to build the player DroNet starts by itself (config.toml unity_exe):
+    //   Unity -batchmode -quit -projectPath Unity/Musca_BHL2026 -executeMethod DroneTrainingMenu.BuildLinuxPlayerBatch
+    public static void BuildLinuxPlayerBatch()
+    {
+        PlayerSettings.runInBackground = true;
+        var options = new BuildPlayerOptions
+        {
+            scenes = new[] { "Assets/Scenes/SampleScene.unity" },
+            locationPathName = "Builds/MuscaTraining/MuscaTraining.x86_64",
+            target = BuildTarget.StandaloneLinux64,
+            options = BuildOptions.None,
+        };
+        BuildReport report = BuildPipeline.BuildPlayer(options);
+        Debug.Log($"[DroneTraining] batch build {report.summary.result}: {options.locationPathName}");
+        if (report.summary.result != BuildResult.Succeeded) EditorApplication.Exit(1);
+    }
 }

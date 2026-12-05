@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS photos (
     lon REAL NOT NULL,
     path TEXT NOT NULL,            -- relative to output/, e.g. photos/drone-1_....jpg
     thumb TEXT,                    -- relative to output/
-    source TEXT,                   -- original image the simulator picked
+    source TEXT,                   -- what the picture shows: Unity scene object or stand-in file
     analyzed INTEGER NOT NULL DEFAULT 0,
     incident_type TEXT,
     severity INTEGER,

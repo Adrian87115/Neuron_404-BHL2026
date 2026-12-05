@@ -18,6 +18,10 @@
 // (every 60 degrees) and sends the hdjpeg plus the six JPEGs to Python with the step reply.
 // Physics runs in lockstep with Python (Physics.Simulate once per step) while connected.
 //
+// Photos (DroNet, AgentBackend/dronet/fleet_runner.py): 'P' + int32 agent + float32 pitch_deg asks for one colour
+// photo from that drone's camera (pitch 90 = straight down, less = tilted forward). Reply 'J' + int32 agent +
+// int32 len + JSON PhotoMeta + int32 len + JPEG. The meta carries the ground point at the image centre and, as
+// ground truth for scoring the vision model only, the search targets inside the picture.
 // Protocol: see flybrain/unity_bridge.py (keep PROTOCOL_VERSION in sync).
 // Frames: +x = east, +z = north, +y = up; yaw = heading clockwise from north.
 // Built player command line: -bridgePort 5150 -bridgeHost 127.0.0.1
@@ -29,6 +33,7 @@ using System.IO;
 using System.Net.Sockets;
 using System.Text;
 using UnityEngine;
+using UnityEngine.Rendering.Universal;
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
 #endif
@@ -86,6 +91,12 @@ public class DroneTrainingBridge : MonoBehaviour
     [Tooltip("Height angle of the orbit renders above the horizon (deg).")]
     public float captureElevationDeg = 30f;
     public float captureFieldOfView = 50f;
+    [Tooltip("Vertical field of view of the drone photos requested by DroNet ('P' messages, deg).")]
+    public float photoFieldOfView = 60f;
+    [Tooltip("Photo and find renders: URP post-processing (the scene's Global Volume) and SMAA anti-aliasing.")]
+    public bool photoPostProcessing = true;
+    [Tooltip("Ground truth of a photo lists a search target only if it is at least this big in the picture (px).")]
+    public float photoMinTargetPixels = 16f;
     [Tooltip("Seconds the last find's renders stay on screen.")]
     public float showFindSeconds = 8f;
 
@@ -101,6 +112,7 @@ public class DroneTrainingBridge : MonoBehaviour
     {
         public Transform t;
         public Camera cam;
+        public Camera photoCam;                    // colour photo camera on a gimbal (DroNet 'P' requests)
         public int index;
         public bool collided;
         public readonly HashSet<int> seen = new HashSet<int>();
@@ -127,6 +139,21 @@ public class DroneTrainingBridge : MonoBehaviour
         public float[] angles_deg;
         public float[] distances;
         public int width, height;
+    }
+
+    [Serializable]
+    class PhotoMeta
+    {
+        public int agent;
+        public long step;
+        public float[] camera_position;
+        public float pitch_deg, yaw_deg, fov_v_deg;
+        public int width, height;
+        public bool ground_hit;
+        public float[] ground_point;               // where the image centre meets the ground (x, y, z)
+        public string ground_object;
+        public string[] targets_in_view;           // ground truth: search targets inside the picture
+        public float[] target_positions;           // x, y, z per target in targets_in_view
     }
 
     [Serializable]
@@ -193,6 +220,7 @@ public class DroneTrainingBridge : MonoBehaviour
 
     Bounds worldBounds;
     readonly List<Vector3> targets = new List<Vector3>();
+    readonly List<Transform> targetRoots = new List<Transform>();
     readonly List<Vector2> spawnSlots = new List<Vector2>();   // x, z
     float spawnGroundY;
     Vector2 spawnCentre;
@@ -414,6 +442,8 @@ public class DroneTrainingBridge : MonoBehaviour
         }
         targets.Clear();
         foreach (Transform t in roots) targets.Add(t.position);
+        targetRoots.Clear();
+        targetRoots.AddRange(roots);
         return roots;
     }
 
@@ -498,6 +528,7 @@ public class DroneTrainingBridge : MonoBehaviour
                 case 'C': SendJson('I', Configure(Encoding.UTF8.GetString(payload, 1, payload.Length - 1))); break;
                 case 'E': SendJson('K', SetEnvironment(Encoding.UTF8.GetString(payload, 1, payload.Length - 1))); break;
                 case 'S': Step(payload); break;
+                case 'P': Photo(payload); break;
                 default: throw new InvalidDataException($"unknown message type '{kind}'");
             }
         }
@@ -907,6 +938,21 @@ public class DroneTrainingBridge : MonoBehaviour
                             1f / atlasCols, 1f / atlasRows);
         cam.aspect = cfg.width / (float)cfg.height;
 
+        // Photo camera: full colour, HDR, post-processing and anti-aliasing, on a gimbal below the body (pitch set per
+        // photo). Rendered on demand into the capture texture, never into the training atlas.
+        var photoGo = new GameObject("PhotoCamera");
+        photoGo.layer = droneLayer;
+        photoGo.transform.SetParent(root.transform, false);
+        photoGo.transform.localPosition = new Vector3(0f, -0.3f, 0.2f);
+        photoGo.transform.localRotation = Quaternion.Euler(60f, 0f, 0f);
+        Camera photoCam = photoGo.AddComponent<Camera>();
+        photoCam.enabled = false;
+        photoCam.fieldOfView = photoFieldOfView;
+        photoCam.nearClipPlane = 0.2f;
+        photoCam.farClipPlane = 3000f;
+        photoCam.cullingMask = ~(1 << droneLayer);                       // no drone bodies in the photos
+        SetUpPhotoCamera(photoCam);
+
         // Searcher + kinematic body + collider: lets EventObject triggers find this drone.
         // Layer droneLayer keeps the collider out of the bridge's own raycasts and sweeps.
         var body = root.AddComponent<SphereCollider>();
@@ -917,7 +963,7 @@ public class DroneTrainingBridge : MonoBehaviour
         Searcher searcher = root.AddComponent<Searcher>();
         searcher.logFetches = false;
 
-        var d = new Drone { t = root.transform, cam = cam, index = index };
+        var d = new Drone { t = root.transform, cam = cam, photoCam = photoCam, index = index };
         searcher.OnEventObjectEntered += (eventObj, tex) => OnFound(d, eventObj, tex);
         drones.Add(d);
         return d;
@@ -1074,6 +1120,90 @@ public class DroneTrainingBridge : MonoBehaviour
         return new Find { agent = d.index, meta = JsonUtility.ToJson(meta), hdjpeg = HdJpegBytes(tex), renders = renders };
     }
 
+    // One colour photo from a drone's camera for DroNet's vision model ('P' -> 'J').
+    void Photo(byte[] payload)
+    {
+        int agent;
+        float pitch;
+        using (var br = new BinaryReader(new MemoryStream(payload, 1, payload.Length - 1)))
+        {
+            agent = br.ReadInt32();
+            pitch = br.ReadSingle();
+        }
+        if (agent < 0 || agent >= drones.Count) throw new InvalidDataException($"photo from drone {agent}, but {drones.Count} exist");
+        Drone d = drones[agent];
+        EnsureCaptureCamera();                                     // the capture render texture
+        Camera cam = d.photoCam;
+        cam.fieldOfView = photoFieldOfView;
+        cam.transform.localRotation = Quaternion.Euler(Mathf.Clamp(pitch, 5f, 90f), 0f, 0f);   // gimbal
+        float yaw = d.t.eulerAngles.y;
+        Vector3 pos = cam.transform.position;
+        Quaternion rot = cam.transform.rotation;
+        byte[] jpg = RenderJpeg(cam);
+
+        var meta = new PhotoMeta
+        {
+            agent = agent, step = stepsServed, camera_position = new[] { pos.x, pos.y, pos.z },
+            pitch_deg = pitch, yaw_deg = yaw, fov_v_deg = photoFieldOfView,
+            width = cfg.capture_width, height = cfg.capture_height,
+        };
+        if (Physics.Raycast(pos, rot * Vector3.forward, out RaycastHit hit, 3000f, queryMask, QueryTriggerInteraction.Ignore))
+        {
+            meta.ground_hit = true;
+            meta.ground_point = new[] { hit.point.x, hit.point.y, hit.point.z };
+            meta.ground_object = hit.collider.name;
+        }
+        Plane[] planes = GeometryUtility.CalculateFrustumPlanes(cam);
+        var names = new List<string>();
+        var positions = new List<float>();
+        foreach (Transform t in targetRoots)
+        {
+            if (t == null) continue;
+            Vector3 c = t.position;
+            bool any = false;
+            var b = new Bounds(c, Vector3.zero);
+            foreach (Renderer r in t.GetComponentsInChildren<Renderer>())
+            {
+                if (!r.enabled || r is ParticleSystemRenderer) continue;
+                if (!any) { b = r.bounds; any = true; } else b.Encapsulate(r.bounds);
+            }
+            if (!any || !GeometryUtility.TestPlanesAABB(planes, b)) continue;   // invisible markers do not count
+            if (ScreenSize(cam, b) < photoMinTargetPixels) continue;            // too small to recognise
+            // visible, not hidden behind a building: a ray from the camera reaches the target's box first
+            Vector3 dir = b.center - pos;
+            if (Physics.Raycast(pos, dir.normalized, out RaycastHit h2, dir.magnitude, queryMask, QueryTriggerInteraction.Ignore)
+                && !h2.transform.IsChildOf(t) && !b.Contains(h2.point)) continue;
+            names.Add(t.name);
+            positions.Add(c.x); positions.Add(c.y); positions.Add(c.z);
+        }
+        meta.targets_in_view = names.ToArray();
+        meta.target_positions = positions.ToArray();
+
+        byte[] metaBytes = Encoding.UTF8.GetBytes(JsonUtility.ToJson(meta));
+        BeginMessage('J');
+        outWriter.Write(agent);
+        outWriter.Write(metaBytes.Length); outWriter.Write(metaBytes);
+        outWriter.Write(jpg.Length); outWriter.Write(jpg);
+        EndMessage();
+    }
+
+    // Larger side of the box's outline in the capture image (pixels).
+    float ScreenSize(Camera cam, Bounds b)
+    {
+        Vector3 mn = b.min, mx = b.max;
+        float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+        for (int k = 0; k < 8; k++)
+        {
+            var corner = new Vector3((k & 1) == 0 ? mn.x : mx.x, (k & 2) == 0 ? mn.y : mx.y, (k & 4) == 0 ? mn.z : mx.z);
+            Vector3 v = cam.WorldToViewportPoint(corner);
+            if (v.z <= 0f) continue;
+            x0 = Mathf.Min(x0, v.x); x1 = Mathf.Max(x1, v.x); y0 = Mathf.Min(y0, v.y); y1 = Mathf.Max(y1, v.y);
+        }
+        if (x1 < x0) return 0f;
+        x0 = Mathf.Clamp01(x0); x1 = Mathf.Clamp01(x1); y0 = Mathf.Clamp01(y0); y1 = Mathf.Clamp01(y1);
+        return Mathf.Max((x1 - x0) * captureRT.width, (y1 - y0) * captureRT.height);
+    }
+
     static Bounds ObjectBounds(EventObject eventObj)
     {
         bool any = false;
@@ -1098,6 +1228,7 @@ public class DroneTrainingBridge : MonoBehaviour
             captureCam.nearClipPlane = 0.1f;
             captureCam.farClipPlane = 3000f;
             captureCam.cullingMask = ~(1 << droneLayer);
+            SetUpPhotoCamera(captureCam);
         }
         captureCam.fieldOfView = captureFieldOfView;
         if (captureRT == null || captureRT.width != w || captureRT.height != h)
@@ -1112,9 +1243,31 @@ public class DroneTrainingBridge : MonoBehaviour
         captureCam.aspect = w / (float)h;
     }
 
-    byte[] RenderJpeg()
+    void SetUpPhotoCamera(Camera c)
     {
-        captureCam.Render();
+        c.allowHDR = true;
+        c.allowMSAA = false;
+        c.clearFlags = CameraClearFlags.Skybox;
+        UniversalAdditionalCameraData data = c.GetUniversalAdditionalCameraData();
+        if (data != null)
+        {
+            data.renderPostProcessing = photoPostProcessing;
+            data.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
+            data.antialiasingQuality = AntialiasingQuality.High;
+            data.renderShadows = true;
+            data.requiresDepthTexture = true;
+        }
+    }
+
+    byte[] RenderJpeg() => RenderJpeg(captureCam);
+
+    byte[] RenderJpeg(Camera cam)
+    {
+        RenderTexture target = cam.targetTexture;
+        cam.targetTexture = captureRT;
+        cam.aspect = captureRT.width / (float)captureRT.height;
+        cam.Render();
+        cam.targetTexture = target;
         RenderTexture previous = RenderTexture.active;
         RenderTexture.active = captureRT;
         captureTex.ReadPixels(new Rect(0, 0, captureRT.width, captureRT.height), 0, 0, false);

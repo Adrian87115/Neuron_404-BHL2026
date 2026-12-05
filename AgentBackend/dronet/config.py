@@ -50,15 +50,27 @@ class Config(BaseModel):
     language: str = "pl"
     photos_dir: str = "data/photos"
     kb_dir: str = "data/kb"
-    num_drones: int = Field(3, ge=1)
-    photo_interval_min_s: float = 10
-    photo_interval_max_s: float = 20
+    num_drones: int = Field(5, ge=1, le=16)
     telemetry_interval_s: float = 1
-    drone_speed_mps: float = 12
-    sim_incident_sites: int = Field(4, ge=0)   # hidden incident sites in the simulated area
-    sim_detect_radius_m: float = 400          # a drone this close to a site flies over and photographs it
-    sim_revisit_s: float = 300                # the same drone photographs the same site again after this long
-    sim_seed: int = 7                         # same sites after a restart
+    # The fleet (fleet.py / fleet_runner.py): drones flown by the fly brain in the Unity scene
+    drones_dir: str = "../drones/drone_patrol_ai"
+    fleet_backend: Literal["auto", "unity", "mock"] = "auto"   # auto: Unity if it connects, else the mock scene
+    unity_port: int = 5150
+    unity_wait_s: float = 8
+    unity_exe: str = ""                       # a built player to start; empty = attach to the Unity Editor
+    fleet_pilot: Literal["flybrain", "expert"] = "flybrain"
+    flybrain_checkpoint: str = "checkpoints/ppo.pt"   # relative to drones_dir
+    fleet_python: str = ""                    # Python with numpy + torch; empty = find one
+    cruise_alt_m: float = 25
+    photo_spacing_m: float = 20               # a drone photographs again after flying this far
+    photo_pitch_deg: float = 75               # camera tilt for photos: 90 = straight down
+    photo_max_pending: int = Field(2, ge=1)   # photos waiting for the vision model (more = backlog)
+    unity_finds: bool = False                 # also send Unity's finds (EventObject triggers) to the vision model
+    battery_drain_pct_s: float = 0.08
+    charge_time_s: float = 30
+    fleet_seed: int = 0
+    world_origin_lat: float = 52.2194         # where the centre of the Unity scene lies on the map
+    world_origin_lon: float = 20.9846
     area: Area
     base_lat: float
     base_lon: float

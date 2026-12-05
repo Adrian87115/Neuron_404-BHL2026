@@ -33,7 +33,7 @@ from . import __version__
 from . import chatmedia
 from . import config as C
 from .app import DroNet
-from .sim import DIRECTIONS
+from .drones import DIRECTIONS
 from .i18n import lang_name, t
 from .planner import create_action_plan
 
@@ -83,7 +83,7 @@ TOOLS = [
             "incident_id": {"type": "integer", "description": "Patrol around this incident"},
             "lat": {"type": "number"}, "lon": {"type": "number"},
             "radius_m": {"type": "number", "description": "Half-size of the patrol box around an incident or "
-                                                          "point, metres (default 150)"}},
+                                                          "point, metres (default 40)"}},
             "required": ["drone_ids"]}}},
     {"type": "function", "function": {
         "name": "patrol_whole_area", "description": "Cancel the focus: drones patrol the whole area again.",
@@ -163,9 +163,27 @@ def parse_drone_ids(value: Any) -> list[str] | None:
     return ids or None
 
 
-# A reply that claims a drone action although no tool was called gets one correction round.
-ACTION_CLAIM = re.compile(r"kieruj|kierowa|wysyl|wysla|odsyl|odesla|zawroc|wstrzyma|wznowi|patrolu|"
-                          r"redirect|sending|i sent|recall|paused|resumed")
+# A reply that claims a drone action although no tool was called gets one correction round. Only claims
+# ("skierowałem", "wysłano", "wracają"), not offers or questions ("czy mam skierować…?"): eval/cases.jsonl.
+ACTION_CLAIM = re.compile(r"skierowal|skierowan|wyslal|wyslan|odeslal|odeslan|zawrocil|wstrzymal|wstrzyman|wznowil|"
+                          r"wznowion|uruchomion|uruchomil|zatrzymal|zatrzyman|odzyskan|kieruje|kierujemy|wysylam|"
+                          r"wracaja|wraca do bazy|leca |leci |patroluja|redirected|i sent|sent the|recalled|paused|"
+                          r"resumed")
+
+
+def claims_action(reply: str) -> bool:
+    """The reply states that something was done; questions ("czy mam skierować…?") are not claims."""
+    statements = re.sub(r"[^.!?\n]*\?", " ", reply)
+    return bool(ACTION_CLAIM.search(_ascii(statements)))
+
+# What operators call the drones in Polish ("wyślij dwójkę"): shown next to each drone in the state snapshot,
+# otherwise the model reads "dwójka" as "two drones".
+NICKNAMES = ["jedynka", "dwójka", "trójka", "czwórka", "piątka", "szóstka", "siódemka", "ósemka", "dziewiątka"]
+
+
+CORRECTION = ("[system] You did not call any tool, so NOTHING happened. Call the correct tool now "
+              "(focus_drones / patrol_whole_area / return_to_base / pause_simulation / resume_simulation), "
+              "or say that you cannot do it.")
 
 
 def system_prompt(state: str = "") -> str:
@@ -174,9 +192,81 @@ def system_prompt(state: str = "") -> str:
         f"You are DroNet, assistant of an emergency-services operator. Reply briefly in {lang_name()}.\n"
         "Use the tools for every action (directing drones, return to base, pause) and for showing photos. "
         "Take facts only from tools and the state below; never invent incidents or coordinates. "
+        "Drones fly only inside the drone area below: for a place outside it, or one you cannot locate in it, "
+        "say so and do not move any drone. "
         "Photos and plans shown by tools already appear in the chat - only add a short comment.\n\n"
         f"STATE:\n{state}"
     )
+
+
+FACTS_CORRECTION = ("[system] Your reply contains {items}, which is not in the state or in any tool result, so it "
+                    "may be invented. Answer again using only facts from the state and the tools (call a tool if "
+                    "you need data), or say that you do not know.")
+
+_NUM = re.compile(r"(?<![\d.])\d{1,3}\.\d{3,}(?![\d.])")          # coordinates and other precise numbers
+_URL = re.compile(r"\b(?:https?|file)://[^\s)\]>'\"`*]+")
+_KNOWN_NUM = re.compile(r"(?<![\d.])\d{1,3}\.\d+(?![\d.])")      # any decimal in the state / tool results
+
+
+def unverified(answer: str, known: str) -> list[str]:
+    """Precise numbers (coordinates) and links in the answer that appear nowhere in `known` (state + tool results).
+
+    Deterministic anti-hallucination check: the model may round (52.2247 for 52.22471), but not make numbers up.
+    """
+    known_nums = [float(x) for x in _KNOWN_NUM.findall(known)]
+    bad = [x for x in _NUM.findall(answer) if not any(abs(float(x) - k) < 0.0006 for k in known_nums)]
+    bad += [u for u in (u.rstrip(".,;:!?") for u in _URL.findall(answer)) if u not in known]
+    return list(dict.fromkeys(bad))
+
+
+@dataclass
+class Turn:
+    answer: str = ""
+    tool_calls: int = 0
+    corrections: list[str] = field(default_factory=list)   # "action_claim" / "unverified" rounds used
+    unverified: list[str] = field(default_factory=list)    # still in the final answer after the correction
+
+
+async def run_turn(llm, model: str, history: list[dict], state, execute, busy=None) -> Turn:
+    """One operator message: LLM ↔ tools until a final answer. Shared by the ACP agent and scripts/eval_agent.py.
+
+    state(): the state snapshot text; execute(tool_call) -> result text; busy(bool): optional UI hook.
+    Two guards, each used at most once per message: a reply claiming a drone action without any tool call,
+    and a reply with coordinates or links found nowhere in the state or tool results.
+    """
+    turn = Turn()
+    for _ in range(MAX_TOOL_ROUNDS):
+        messages = [{"role": "system", "content": system_prompt(state())}] + _trim(history)
+        if busy:
+            busy(True)
+        try:
+            res = await llm.chat(messages, model=model, tools=TOOLS, purpose="agent")
+        finally:
+            if busy:
+                busy(False)
+        if not res.tool_calls:
+            if (not turn.tool_calls and "action_claim" not in turn.corrections
+                    and claims_action(res.content)):
+                log.warning("Model claimed an action without a tool call: %r", res.content[:200])
+                turn.corrections.append("action_claim")
+                history += [res.as_message(), {"role": "user", "content": CORRECTION}]
+                continue
+            bad = unverified(res.content, "\n".join(str(m.get("content") or "") for m in messages))
+            if bad and "unverified" not in turn.corrections:
+                log.warning("Reply with facts not in the state/tool results %s: %r", bad, res.content[:200])
+                turn.corrections.append("unverified")
+                history += [res.as_message(),
+                            {"role": "user", "content": FACTS_CORRECTION.format(items=", ".join(bad))}]
+                continue
+            history.append(res.as_message())
+            turn.answer, turn.unverified = res.content or "…", bad
+            return turn
+        history.append(res.as_message())
+        for tc in res.tool_calls:
+            turn.tool_calls += 1
+            history.append({"role": "tool", "tool_call_id": tc.id, "content": await execute(tc)})
+    turn.answer = "…"
+    return turn
 
 
 @dataclass
@@ -267,34 +357,17 @@ class DroNetAgent(Agent):
             return
 
         session.history.append({"role": "user", "content": text})
-        llm, cfg = self.app.llm, self.app.cfg
-        tools_called, corrected = 0, False
-        for _ in range(MAX_TOOL_ROUNDS):
-            messages = [{"role": "system", "content": system_prompt(self._state_snapshot())}] + _trim(session.history)
-            self.app.feed.step = t("feed.chat", text=text[:80])
+
+        def busy(on: bool) -> None:
+            self.app.feed.step = t("feed.chat", text=text[:80]) if on else None
             self.app.feed.changed()
-            try:
-                res = await llm.chat(messages, model=cfg.text_model, tools=TOOLS, purpose="agent")
-            finally:
-                self.app.feed.step = None
-            if not res.tool_calls and not tools_called and not corrected and ACTION_CLAIM.search(_ascii(res.content)):
-                # The model claims an action it did not perform: make it call the tool instead.
-                log.warning("Model claimed an action without a tool call: %r", res.content[:200])
-                corrected = True
-                session.history += [res.as_message(), {"role": "user", "content": (
-                    "[system] You did not call any tool, so NOTHING happened. Call the correct tool now "
-                    "(focus_drones / patrol_whole_area / return_to_base / pause_simulation / resume_simulation), "
-                    "or say that you cannot do it.")}]
-                continue
-            session.history.append(res.as_message())
-            if not res.tool_calls:
-                await self._say(sid, res.content or "…")
-                return
-            tools_called += len(res.tool_calls)
-            for tc in res.tool_calls:
-                result = await self._run_tool(sid, tc.id, tc.name, tc.arguments)
-                session.history.append({"role": "tool", "tool_call_id": tc.id, "content": result})
-        await self._say(sid, "…")
+
+        turn = await run_turn(self.app.llm, self.app.cfg.text_model, session.history, self._state_snapshot,
+                              lambda tc: self._run_tool(sid, tc.id, tc.name, tc.arguments), busy)
+        answer = turn.answer
+        if turn.unverified:     # still unverifiable after the correction round: tell the operator
+            answer += "\n\n" + t("msg.unverified", items=", ".join(turn.unverified))
+        await self._say(sid, answer)
 
     async def _command(self, sid: str, cmd: str, args: list[str]) -> None:
         app = self.app
@@ -324,11 +397,11 @@ class DroNetAgent(Agent):
         elif cmd == "plan":
             await self._run_tool(sid, uuid.uuid4().hex[:8], "create_action_plan", {})
         elif cmd in ("pause", "pauza"):
-            app.sim.pause()
+            app.fleet.pause()
             app.feed.note(t("msg.paused"))
             await self._say(sid, t("msg.paused"))
         elif cmd in ("resume", "wznow"):
-            app.sim.resume()
+            app.fleet.resume()
             app.feed.note(t("msg.resumed"))
             await self._say(sid, t("msg.resumed"))
         elif cmd in ("map", "mapa"):
@@ -376,18 +449,30 @@ class DroNetAgent(Agent):
 
     def _state_snapshot(self) -> str:
         """Short, factual context for the LLM so it knows the real drone and incident ids."""
-        lines = []
-        for d in self.app.sim.status()["drones"]:
+        a = self.app.cfg.area
+        services = getattr(self.app, "services", None)
+        dashboard = services.dashboard_url if services else self.app.cfg.dashboard_url
+        lines = [f"Drone area: lat {a.lat_min}-{a.lat_max}, lon {a.lon_min}-{a.lon_max}. Dashboard (map): {dashboard}",
+                 "Drones (nickname in brackets):"]
+        st = self.app.fleet.status()
+        if st.get("backend"):
+            pilot = {"flybrain": "fly-brain neural pilot (Drosophila connectome)",
+                     "expert": "classical autopilot"}.get(st.get("pilot"), "-")
+            lines[0] += (f"\nFleet: {st['backend']} scene {st.get('scene') or '-'}, pilot: {pilot}; drones report "
+                         f"photos only when they find something (Unity scene objects).")
+        for d in st["drones"]:
             focus = d["focus"]["label"] if d["focus"] else "whole area"
+            num = int(d["id"].rsplit("-", 1)[-1]) if d["id"].rsplit("-", 1)[-1].isdigit() else 0
+            nick = f" ({NICKNAMES[num - 1]})" if 0 < num <= len(NICKNAMES) else ""
             wp = d["target"] if d["target"] and d["target"]["kind"] == "operator" else None
             wp_text = f", flying to operator waypoint {wp['lat']:.5f}, {wp['lon']:.5f}" if wp else ""
-            lines.append(f"- {d['id']}: {d['state']}, battery {d['battery']:.0f}%, patrol area: {focus}{wp_text}")
+            lines.append(f"- {d['id']}{nick}: {d['state']}, battery {d['battery']:.0f}%, patrol area: {focus}{wp_text}")
         incs = self.app.incidents(limit=8)
         lines.append("Incidents, most severe first:" if incs else "Incidents: none yet.")
         for i in incs:
             review = ", needs_review" if i["needs_review"] else ""
-            lines.append(f"- #{i['id']} {i['type']}, severity {i['severity']}/5, people {i['visible_people']}"
-                         f"{review}")
+            lines.append(f"- #{i['id']} {i['type']}, severity {i['severity']}/5, people {i['visible_people']}, "
+                         f"at {i['lat']:.5f}, {i['lon']:.5f}{review}")
         return "\n".join(lines)
 
     def _paths_text(self) -> str:
@@ -422,11 +507,11 @@ class DroNetAgent(Agent):
                 shown = C.PLAN_PATH.as_uri()
                 result = "The plan was shown to the operator and saved to " + str(C.PLAN_PATH)
             elif name == "pause_simulation":
-                app.sim.pause()
+                app.fleet.pause()
                 app.feed.note(t("msg.paused"))
                 result = t("msg.paused")
             elif name == "resume_simulation":
-                app.sim.resume()
+                app.fleet.resume()
                 app.feed.note(t("msg.resumed"))
                 result = t("msg.resumed")
             elif name == "get_output_paths":
@@ -437,7 +522,7 @@ class DroNetAgent(Agent):
                     parse_drone_ids(args.get("drone_ids")),
                     direction=(parse_direction(direction) or direction) if direction else None,
                     incident_id=args.get("incident_id"), lat=args.get("lat"), lon=args.get("lon"),
-                    radius_m=float(args.get("radius_m") or 150))
+                    radius_m=float(args.get("radius_m") or 40))
             elif name == "patrol_whole_area":
                 result = app.clear_focus(parse_drone_ids(args.get("drone_ids")))
             elif name == "return_to_base":
@@ -480,7 +565,7 @@ class DroNetAgent(Agent):
             return blocks, f"Incident #{inc['id']} and its photos were shown to the operator."
         drone = (parse_drone_ids(args.get("drone_id")) or [None])[0] if args.get("drone_id") else None
         if drone:
-            app.sim.select([drone])          # validates the id
+            app.fleet.select([drone])          # validates the id
         blocks = await chatmedia.latest_photos(app.conn, app.cfg, drone, limit(3))
         return blocks, f"The latest photos{' of ' + drone if drone else ''} were shown to the operator."
 

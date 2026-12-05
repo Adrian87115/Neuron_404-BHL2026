@@ -11,21 +11,42 @@ language = "pl"                    # operator-facing language: "pl" or "en"
 photos_dir = "data/photos"         # source images (may contain subfolders)
 kb_dir = "data/kb"                 # knowledge base (markdown) for action plans
 num_drones = 5
-photo_interval_min_s = 10
-photo_interval_max_s = 20
 telemetry_interval_s = 1
-drone_speed_mps = 40
-# The simulated area hides a few incident sites. A drone that passes within sim_detect_radius_m flies over the
-# site and photographs it; other photos show nothing (placeholder_none / files named *none*, *empty*).
-sim_incident_sites = 4
-sim_detect_radius_m = 400
-sim_revisit_s = 300
-sim_seed = 7
 
-base_lat = 52.2297
-base_lon = 21.0122
+# The drones are flown in the Unity scene (Unity/Musca_BHL2026, DroneTrainingBridge) by the fly brain
+# (drones/drone_patrol_ai/flybrain, connectome of the Drosophila optic lobe). DroNet starts the fleet runner
+# (dronet/fleet_runner.py) with a Python that has numpy + torch. "auto": waits unity_wait_s for Unity (press Play
+# in the Editor; it connects to unity_port by itself), otherwise flies in the mock scene and switches to Unity as
+# soon as you press Play. Finds (a drone flew over a car crash, a person, ...) become photos for the vision model.
+drones_dir = "../drones/drone_patrol_ai"
+fleet_backend = "auto"             # auto | unity | mock
+unity_port = 5150
+unity_wait_s = 8
+# The built player (Tools > Drone Training > Build Training Player, or the batch command in README): DroNet starts
+# it in a window next to the IDE. If the file is missing, DroNet waits for the Unity Editor (press Play) instead.
+unity_exe = "../Unity/Musca_BHL2026/Builds/MuscaTraining/MuscaTraining.x86_64"
+fleet_pilot = "flybrain"           # flybrain | expert (the classical controller the fly brain learned from)
+flybrain_checkpoint = "checkpoints/ppo.pt"
+fleet_python = ""                  # empty = find a Python with numpy + torch (e.g. /usr/bin/python3)
+cruise_alt_m = 25                  # patrol height above ground
+# Photos: Unity renders each drone's camera on request; the vision model alone decides whether a photo shows an
+# incident. At most photo_max_pending photos wait for the model; the drone that flew farthest since its last photo
+# goes next. Unity's ground truth (search targets in the picture) only scores the model (/status, vision_eval.jsonl).
+photo_spacing_m = 20
+photo_pitch_deg = 75               # 90 = straight down
+photo_max_pending = 2
+unity_finds = false                # true = also send Unity's trigger finds (they reveal the target) to the model
+battery_drain_pct_s = 0.08
+charge_time_s = 30
+# The Unity scene (ul. Narutowicza) has no georeference: the centre of the scene is placed here on the map.
+# The drone area and the base are taken from the scene's bounds and launch pad once it is connected.
+world_origin_lat = 52.2194
+world_origin_lon = 20.9846
 
-merge_radius_m = 50
+base_lat = 52.2194                 # until the scene is connected
+base_lon = 20.9846
+
+merge_radius_m = 15               # finds closer than this are one incident (the scene is small)
 min_confidence = 0.6
 mock_llm = false                   # true = fake LLM/VLM for testing without a GPU
 
@@ -47,9 +68,9 @@ alert_on_people = true
 desktop_notifications = false      # Ubuntu notify-send pop-ups
 chat_images = "inline"             # photos in the IDE chat: "inline" (ACP image blocks), "markdown" or "both"
 
-# The drones fly inside this box (Warsaw, around the city centre).
+# The drone area until the scene is connected (then: the scene's bounds around world_origin).
 [area]
-lat_min = 52.2150
-lat_max = 52.2450
-lon_min = 20.9900
-lon_max = 21.0400
+lat_min = 52.2183
+lat_max = 52.2205
+lon_min = 20.9824
+lon_max = 20.9868

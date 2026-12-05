@@ -1,7 +1,7 @@
 """Operator actions from the dashboard (map), picked up through the bridge.
 
 The dashboard POSTs to /api/operator/action; we poll /api/operator/actions?status=PENDING, apply the actions
-we understand to the simulator and close each one as DONE or FAILED. Actions of other types (meant for other
+we understand to the drone fleet and close each one as DONE or FAILED. Actions of other types (meant for other
 clients) are left alone.
 
     SET_WAYPOINT        target_id: drone id            payload: {lat, lon}

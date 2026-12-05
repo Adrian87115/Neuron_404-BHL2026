@@ -1,4 +1,4 @@
-"""DroNet core: simulator → vision → incidents → bridge/dashboard + report, plus queries for the agent."""
+"""DroNet core: drone fleet (Unity + fly brain) → vision → incidents → bridge/dashboard + report, plus queries for the agent."""
 
 from __future__ import annotations
 
@@ -22,7 +22,8 @@ from .missionfeed import MissionFeed, describe_vision
 from .operator_actions import OperatorLink
 from .report import generate_report
 from .services import Services, is_up
-from .sim import DIRECTIONS, Focus, PhotoEvent, Simulator
+from .drones import DIRECTIONS, Focus, PhotoEvent
+from .fleet import Fleet
 from .vision import VisionResult, VisionWorker
 
 log = logging.getLogger(__name__)
@@ -45,11 +46,11 @@ class DroNet:
         self._build()
 
     def _build(self) -> None:
-        """(Re)create the database connection, simulator and vision worker."""
+        """(Re)create the database connection, drone fleet and vision worker."""
         C.ensure_dirs()
         self.conn = connect(C.DB_PATH)
-        self.sim = Simulator(self.cfg, self.conn)
-        self.vision = VisionWorker(self.cfg, self.conn, self.llm, self.sim.photo_queue, self._on_vision_result)
+        self.fleet = Fleet(self.cfg, self.conn, notify=lambda msg: self.feed.note(msg))
+        self.vision = VisionWorker(self.cfg, self.conn, self.llm, self.fleet.photo_queue, self._on_vision_result)
         self._requeue_unanalysed()
 
     async def start(self) -> None:
@@ -57,7 +58,7 @@ class DroNet:
             self._services_started = True
             await self.services.start(wipe_bridge=self._wipe_bridge)
         self.refresh_outputs()
-        await self.sim.start()
+        await self.fleet.start()
         self.vision.start()
         self.feed.start()
         self.operator.start()
@@ -70,7 +71,7 @@ class DroNet:
         # the agent on Linux, see services.py), and don't wait long for a photo analysis in progress.
         await self.operator.stop()
         await self.feed.stop()
-        await self.sim.stop()
+        await self.fleet.stop()
         await self.services.stop()
         try:
             await asyncio.wait_for(self.vision.stop(), timeout=2)
@@ -80,11 +81,11 @@ class DroNet:
         log.info("DroNet stopped")
 
     async def reset(self) -> None:
-        """Wipe everything (database, photos, report, plan, bridge history) and restart the simulation."""
-        log.warning("RESET requested: wiping %s and restarting the simulation", C.OUTPUT_DIR)
+        """Wipe everything (database, photos, report, plan, bridge history) and restart the fleet."""
+        log.warning("RESET requested: wiping %s and restarting the fleet", C.OUTPUT_DIR)
         await self.operator.stop()
         await self.feed.stop()
-        await self.sim.stop()
+        await self.fleet.stop()
         await self.vision.stop()
         self.conn.close()
         _wipe_output()
@@ -103,6 +104,8 @@ class DroNet:
     # ------------------------------------------------------------------ pipeline
     async def _on_vision_result(self, photo: dict, res: VisionResult) -> None:
         change = apply_result(self.conn, self.cfg, photo, res)
+        if res.confidence > 0 or res.incident_type != "unknown":        # not a failed analysis
+            self.fleet.score(photo["id"], res.incident_type, res.severity, res.confidence)
         self.feed.note(describe_vision(photo, res, change), confidence=res.confidence)
         if change is None:
             return
@@ -162,12 +165,12 @@ class DroNet:
         for p in self.conn.execute("SELECT * FROM photos WHERE analyzed=0 ORDER BY id").fetchall():
             path = C.OUTPUT_DIR / p["path"]
             if path.is_file():
-                self.sim.photo_queue.put_nowait(
+                self.fleet.photo_queue.put_nowait(
                     PhotoEvent(p["id"], p["drone_id"], p["ts"], p["lat"], p["lon"], Path(path), p["source"] or ""))
 
     # ------------------------------------------------------------------ queries (used by the agent)
     def status(self) -> dict:
-        s = self.sim.status()
+        s = self.fleet.status()
         counts = row(self.conn, "SELECT COUNT(*) AS n, COALESCE(SUM(needs_review),0) AS review FROM incidents")
         photos = row(self.conn, "SELECT COUNT(*) AS n, COALESCE(SUM(analyzed),0) AS done FROM photos")
         s.update(
@@ -182,41 +185,48 @@ class DroNet:
         s = self.status()
         lines = [
             f"**{t('status.header')}**",
-            f"- {t('status.sim')}: {t('status.paused') if s['paused'] else t('status.running')}",
+            f"- {t('status.sim')}: {self.fleet.scene_label()} · {t('status.pilot')}: {self.fleet.pilot_label()} · "
+            f"{t('status.paused') if s['paused'] else t('status.running')}",
+            *([f"- ⚠️ {s['error']}"] if s.get("error") and s.get("backend") in ("offline", "waiting") else []),
             f"- {t('status.queue')}: {s['queue']}" + (f" (#{s['analysing_photo']}…)" if s["analysing_photo"] else ""),
             f"- {t('status.photos')}: {s['photos_received']} / {s['photos_analysed']}",
             f"- {t('status.incidents')}: {s['incidents']} ({s['incidents_needing_review']} {t('status.review')})",
+            *([t("status.vision_eval", **s["vision_eval"],
+                 pct=round(100 * (s["vision_eval"]["tp"] + s["vision_eval"]["tn"]) / s["vision_eval"]["scored"]))]
+              if s.get("vision_eval", {}).get("scored") else []),
+            *([f"- ⚠️ {t('status.no_photos')}"] if s.get("photos_ok") is False else []),
             "",
         ]
         for d in s["drones"]:
             area = focus_label(d["focus"]["label"]) if d["focus"] else t("status.whole_area")
             lines.append(f"- **{d['id']}**: {t('state.' + d['state'])}, {d['battery']:.0f}%, "
-                         f"{d['lat']:.5f}, {d['lon']:.5f} · {t('status.focus')}: {area}")
+                         f"{d['lat']:.5f}, {d['lon']:.5f}, {d['altitude_m']:.0f} m · {t('status.focus')}: {area}"
+                         + (f" · {t('pilot.' + d['pilot'])}" if d['pilot'] in ('flybrain', 'expert') else ""))
         return "\n".join(lines)
 
     # ------------------------------------------------------------------ drone control (agent tools / commands)
     def focus_drones(self, drone_ids: list[str] | None, direction: str | None = None,
                      incident_id: int | None = None, lat: float | None = None, lon: float | None = None,
-                     radius_m: float = 150.0) -> str:
+                     radius_m: float = 40.0) -> str:
         """Make drones patrol one part of the area. Raises ValueError with an operator-readable message."""
         if incident_id is not None:
             inc = row(self.conn, "SELECT lat, lon FROM incidents WHERE id=?", (int(incident_id),))
             if not inc:
                 raise ValueError(t("msg.no_incident", id=incident_id))
-            focus = self.sim.point_focus(inc["lat"], inc["lon"], radius_m, f"#{int(incident_id)}")
+            focus = self.fleet.point_focus(inc["lat"], inc["lon"], radius_m, f"#{int(incident_id)}")
         elif direction:
-            focus = self.sim.direction_focus(direction)
+            focus = self.fleet.direction_focus(direction)
         elif lat is not None and lon is not None:
-            focus = self.sim.point_focus(float(lat), float(lon), radius_m, f"{float(lat):.5f}, {float(lon):.5f}")
+            focus = self.fleet.point_focus(float(lat), float(lon), radius_m, f"{float(lat):.5f}, {float(lon):.5f}")
         else:
             raise ValueError(t("msg.usage_focus", dirs=", ".join(DIRECTIONS)))
-        ids = self.sim.set_focus(drone_ids, focus)
+        ids = self.fleet.set_focus(drone_ids, focus)
         msg = t("msg.focus", drones=", ".join(ids), target=focus_label(focus.label), box=box_text(focus))
         self.feed.note(msg)
         return msg
 
     def clear_focus(self, drone_ids: list[str] | None) -> str:
-        ids = self.sim.set_focus(drone_ids, None)
+        ids = self.fleet.set_focus(drone_ids, None)
         msg = t("msg.patrol", drones=", ".join(ids))
         self.feed.note(msg)
         return msg
@@ -224,25 +234,25 @@ class DroNet:
     def focus_box(self, drone_ids: list[str] | None, lat_min: float, lat_max: float, lon_min: float,
                   lon_max: float, label: str | None = None) -> str:
         """Patrol a box drawn on the dashboard map (clipped to the drone area)."""
-        focus = self.sim.box_focus(lat_min, lat_max, lon_min, lon_max, label or "operator")
-        ids = self.sim.set_focus(drone_ids, focus)
+        focus = self.fleet.box_focus(lat_min, lat_max, lon_min, lon_max, label or "operator")
+        ids = self.fleet.set_focus(drone_ids, focus)
         msg = t("msg.focus", drones=", ".join(ids), target=focus_label(focus.label), box=box_text(focus))
         self.feed.note(msg)
         return msg
 
     def set_waypoint(self, drone_ids: list[str] | None, lat: float, lon: float) -> str:
-        ids = self.sim.set_waypoint(drone_ids, lat, lon)
+        ids = self.fleet.set_waypoint(drone_ids, lat, lon)
         msg = t("msg.waypoint", drones=", ".join(ids), lat=lat, lon=lon)
         self.feed.changed()
         return msg
 
     def clear_waypoint(self, drone_ids: list[str] | None) -> str:
-        ids = self.sim.clear_waypoint(drone_ids)
+        ids = self.fleet.clear_waypoint(drone_ids)
         self.feed.changed()
         return t("msg.waypoint_cleared", drones=", ".join(ids)) if ids else t("msg.no_waypoint")
 
     def recall_drones(self, drone_ids: list[str] | None) -> str:
-        ids = self.sim.recall(drone_ids)
+        ids = self.fleet.recall(drone_ids)
         msg = t("msg.recalled", drones=", ".join(ids)) if ids else t("msg.none_flying")
         self.feed.note(msg)
         return msg
@@ -286,6 +296,8 @@ def focus_label(label: str) -> str:
 def box_text(f: Focus) -> str:
     h = haversine_m(f.lat_min, f.lon_min, f.lat_max, f.lon_min)
     w = haversine_m(f.lat_min, f.lon_min, f.lat_min, f.lon_max)
+    if max(w, h) < 1000:
+        return f"{w:.0f} × {h:.0f} m"
     return f"{w / 1000:.1f} × {h / 1000:.1f} km"
 
 

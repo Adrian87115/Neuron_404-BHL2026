@@ -19,7 +19,7 @@ from . import config as C
 from .config import Config
 from .i18n import lang_name, t
 from .llm import LLM, image_part
-from .sim import PhotoEvent
+from .drones import PhotoEvent
 
 log = logging.getLogger(__name__)
 
@@ -50,7 +50,11 @@ def system_prompt() -> str:
         '"severity": 0-5, "visible_people": integer, '
         f'"description": "1-2 sentences in {lang_name()}", "confidence": 0.0-1.0}}\n'
         "severity: 0 = nothing, 5 = life-threatening and large scale. "
-        "Use \"none\" if the photo shows no emergency, \"unknown\" if you cannot tell. "
+        "Most drone photos show an ordinary street, roofs or parked cars with nothing wrong: then use \"none\" "
+        "with severity 0. Report an incident only if you can see it (smoke or flames, a crashed or overturned "
+        "vehicle, cars touching each other or standing across the road or on the grass, a person lying on the ground, "
+        "rubble, water over the street). "
+        "Use \"unknown\" if you cannot tell. "
         "confidence = how sure you are about incident_type. Describe only what is visible; do not guess locations."
     )
 
