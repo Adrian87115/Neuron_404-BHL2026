@@ -1,6 +1,8 @@
 import { CheckCircle2, Circle, ImageOff, Layers, MapPin, ShieldAlert, Clock, Radar } from 'lucide-react';
-import type { DisasterEvent } from '../../types';
-import { TONE_COLOR, corroborationTone, hazardIcon } from '../../map/icons';
+import type { DisasterEvent, Drone } from '../../types';
+import { DroneIcon, TONE_COLOR, corroborationTone, hazardIcon } from '../../map/icons';
+import { floorRank, freshnessTone, isStale } from '../../map/overlays';
+import { formatFloorShort } from '../EventMarker';
 import { Badge, Metric, ProgressBar, Section, formatCoords, formatLabel } from '../ui';
 
 export function formatFloor(floor: DisasterEvent['floor_level']): string {
@@ -47,7 +49,83 @@ function ConflictBanner({ flag }: { flag: DisasterEvent['conflict_flag'] }) {
   );
 }
 
-export function EventDetails({ event }: { event: DisasterEvent }) {
+export interface EventRelated {
+  /** Other events in the same structure, highest floor first. */
+  colocated: DisasterEvent[];
+  /** Drones that found this event (Drone, or a bare ID when the drone is not in state). */
+  foundBy: (Drone | string)[];
+}
+
+export interface EventDetailsProps {
+  event: DisasterEvent;
+  related?: EventRelated;
+  onOpenEvent?: (id: string) => void;
+  onOpenDrone?: (id: string) => void;
+}
+
+function SameStructure({ event, colocated, onOpenEvent }: { event: DisasterEvent; colocated: DisasterEvent[]; onOpenEvent?: (id: string) => void }) {
+  if (colocated.length === 0) return null;
+  const all = [...colocated, event].sort((a, b) => floorRank(b.floor_level) - floorRank(a.floor_level));
+  return (
+    <Section title="Same structure" aside={<span className="section-count">{all.length} floors</span>}>
+      <ul className="floor-stack-list">
+        {all.map((e) => {
+          const self = e.id === event.id;
+          const HazardIcon = hazardIcon(e.hazard_type);
+          return (
+            <li key={e.id}>
+              <button
+                type="button"
+                className={`floor-row${self ? ' is-self' : ''}`}
+                disabled={self || !onOpenEvent}
+                onClick={() => onOpenEvent?.(e.id)}
+              >
+                <span className="floor-tag" style={{ background: TONE_COLOR[corroborationTone(e.corroboration_state)] }}>
+                  {e.floor_level === null || e.floor_level === '' ? '?' : formatFloorShort(e.floor_level)}
+                </span>
+                <HazardIcon size={14} aria-hidden />
+                <span className="floor-title">{e.title}</span>
+                <span className={`floor-fresh tone-${freshnessTone(e.freshness_pct)}`}>{Math.round(e.freshness_pct)}%</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </Section>
+  );
+}
+
+function SwarmDiscovery({ foundBy, onOpenDrone }: { foundBy: (Drone | string)[]; onOpenDrone?: (id: string) => void }) {
+  return (
+    <Section title="Swarm discovery" aside={<span className="section-count">{foundBy.length}</span>}>
+      {foundBy.length === 0 ? (
+        <p className="empty-note">No drone has reported this event yet.</p>
+      ) : (
+        <div className="chip-row">
+          {foundBy.map((d) => {
+            const id = typeof d === 'string' ? d : d.id;
+            const name = typeof d === 'string' ? d : d.name;
+            return (
+              <button
+                key={id}
+                type="button"
+                className="drone-chip"
+                disabled={typeof d === 'string' || !onOpenDrone}
+                onClick={() => onOpenDrone?.(id)}
+                title={id}
+              >
+                <DroneIcon size={13} aria-hidden />
+                {name}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </Section>
+  );
+}
+
+export function EventDetails({ event, related, onOpenEvent, onOpenDrone }: EventDetailsProps) {
   const Icon = hazardIcon(event.hazard_type);
   const tone = corroborationTone(event.corroboration_state);
   const done = event.steps.filter((s) => s.done).length;
@@ -80,16 +158,18 @@ export function EventDetails({ event }: { event: DisasterEvent }) {
         <Metric label="Scan progress" value={`${Math.round(event.scan_progress)}%`}>
           <ProgressBar value={event.scan_progress} tone="blue" label="Scan progress" />
         </Metric>
-        <Metric label="Freshness" value={`${Math.round(event.freshness_pct)}%`}>
-          <ProgressBar
-            value={event.freshness_pct}
-            tone={event.freshness_pct < 30 ? 'red' : event.freshness_pct < 60 ? 'amber' : 'green'}
-            label="Freshness"
-          />
+        <Metric
+          label={isStale(event.freshness_pct) ? 'Freshness · stale' : 'Freshness'}
+          value={`${Math.round(event.freshness_pct)}%`}
+        >
+          <ProgressBar value={event.freshness_pct} tone={freshnessTone(event.freshness_pct)} label="Freshness" />
         </Metric>
       </div>
 
       <EventPhotoPlaceholder event={event} />
+
+      {related && <SameStructure event={event} colocated={related.colocated} onOpenEvent={onOpenEvent} />}
+      {related && <SwarmDiscovery foundBy={related.foundBy} onOpenDrone={onOpenDrone} />}
 
       {event.discipline_tags.length > 0 && (
         <Section title="Disciplines">

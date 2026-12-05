@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Lens, Selection } from './types';
 import { useBridgeState } from './hooks/useBridgeState';
+import { useDiscoveries } from './hooks/useDiscoveries';
 import { matchesQuery } from './lens';
+import { swarmIndex } from './map/overlays';
 import { TacticalMap, type FocusRequest } from './components/TacticalMap';
 import { TopBar, type ConnectionState, type SearchResult } from './components/TopBar';
 import { LeftDrawer } from './components/LeftDrawer';
 import { AiRibbon } from './components/AiRibbon';
+import { MapLayersControl, useMapLayers } from './components/MapLayersControl';
 
 type MapLens = Exclude<Lens, 'resources'>;
 
@@ -18,9 +21,14 @@ export default function App() {
   const [selection, setSelection] = useState<Selection | null>(null);
   const [expanded, setExpanded] = useState(true);
   const [focus, setFocus] = useState<FocusRequest | null>(null);
+  const [layers, setLayers] = useMapLayers();
 
   const events = useMemo(() => state?.events ?? [], [state]);
   const drones = useMemo(() => state?.drones ?? [], [state]);
+
+  // Swarm discovery: computed from the full (unfiltered) state.
+  const swarm = useMemo(() => swarmIndex(events, drones), [events, drones]);
+  const pulses = useDiscoveries(events, drones, state !== null);
 
   // Search filters the map live.
   const visibleEvents = useMemo(() => events.filter((e) => matchesQuery(e, query)), [events, query]);
@@ -33,6 +41,15 @@ export default function App() {
 
   const selectEvent = useCallback((id: string) => open({ kind: 'event', id }), [open]);
   const selectDrone = useCallback((id: string) => open({ kind: 'drone', id }), [open]);
+
+  const openDroneAndFocus = useCallback(
+    (id: string) => {
+      selectDrone(id);
+      const d = drones.find((x) => x.id === id);
+      if (d) setFocus({ coords: d.coords, nonce: Date.now() });
+    },
+    [drones, selectDrone],
+  );
 
   const openEventAndFocus = useCallback(
     (id: string) => {
@@ -93,7 +110,12 @@ export default function App() {
         focus={focus}
         onSelectEvent={selectEvent}
         onSelectDrone={selectDrone}
+        swarm={swarm}
+        pulses={pulses}
+        layers={layers}
       />
+
+      <MapLayersControl layers={layers} onChange={setLayers} />
 
       <TopBar
         query={query}
@@ -116,6 +138,8 @@ export default function App() {
         drones={drones}
         resources={state?.resources ?? null}
         onOpenEvent={openEventAndFocus}
+        onOpenDrone={openDroneAndFocus}
+        swarm={swarm}
       />
 
       <AiRibbon stream={state?.ai_stream ?? null} drawerOpen={selection !== null && expanded} />

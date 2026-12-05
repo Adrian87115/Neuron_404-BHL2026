@@ -1,12 +1,16 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { MapContainer, ZoomControl, useMap } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
-import type { DisasterEvent, Drone, LatLng, Lens, Selection } from '../types';
+import type { DiscoveryPulse, DisasterEvent, Drone, LatLng, Lens, MapLayers, Selection } from '../types';
 import { ProceduralTileLayer } from '../map/ProceduralTileLayer';
 import { MAP_CENTER, MAP_ZOOM } from '../map/basemapGeometry';
+import { groupFloorStacks } from '../map/overlays';
 import { eventOpacity } from '../lens';
 import { EventMarker } from './EventMarker';
+import { FloorStackMarker } from './FloorStackMarker';
 import { DroneMarker } from './DroneMarker';
+import { DroneTrail, type OverlayEmphasis } from './DroneTrail';
+import { SwarmOverlay } from './SwarmOverlay';
 import './TacticalMap.css';
 
 export interface FocusRequest {
@@ -23,6 +27,11 @@ export interface TacticalMapProps {
   focus: FocusRequest | null;
   onSelectEvent: (id: string) => void;
   onSelectDrone: (id: string) => void;
+  /** eventId → drone IDs that found it. */
+  swarm: Map<string, string[]>;
+  /** Fresh discoveries to ripple. */
+  pulses: Map<string, DiscoveryPulse>;
+  layers: MapLayers;
 }
 
 /** Adds the offline procedural basemap once. */
@@ -48,6 +57,8 @@ function MapFocus({ focus }: { focus: FocusRequest | null }) {
   return null;
 }
 
+const EMPTY: string[] = [];
+
 export function TacticalMap({
   events,
   drones,
@@ -56,9 +67,27 @@ export function TacticalMap({
   focus,
   onSelectEvent,
   onSelectDrone,
+  swarm,
+  pulses,
+  layers,
 }: TacticalMapProps) {
   const selectedEventId = selection?.kind === 'event' ? selection.id : null;
   const selectedDroneId = selection?.kind === 'drone' ? selection.id : null;
+
+  const { singles, stacks } = useMemo(
+    () => (layers.floorStacks ? groupFloorStacks(events) : { singles: events, stacks: [] }),
+    [events, layers.floorStacks],
+  );
+
+  // How strongly drone overlays are drawn under the current lens.
+  const droneLensDim = lens === 'medics' || lens === 'engineers';
+  const emphasisFor = useCallback(
+    (droneId: string): OverlayEmphasis => {
+      if (droneId === selectedDroneId || lens === 'drones') return 'strong';
+      return droneLensDim ? 'dim' : 'normal';
+    },
+    [selectedDroneId, lens, droneLensDim],
+  );
 
   return (
     <MapContainer
@@ -76,12 +105,37 @@ export function TacticalMap({
       <ZoomControl position="bottomright" />
       <MapFocus focus={focus} />
 
-      {events.map((event) => (
+      {/* Vector overlays (canvas) sit below all markers. */}
+      <SwarmOverlay
+        drones={drones}
+        events={events}
+        showLinks={layers.swarmLinks}
+        showScan={layers.scanRadius}
+        emphasisFor={emphasisFor}
+      />
+      {layers.trails &&
+        drones.map((drone) => <DroneTrail key={drone.id} drone={drone} emphasis={emphasisFor(drone.id)} />)}
+
+      {singles.map((event) => (
         <EventMarker
           key={event.id}
           event={event}
           opacity={eventOpacity(event, lens)}
           selected={event.id === selectedEventId}
+          onSelect={onSelectEvent}
+          swarmCount={(swarm.get(event.id) ?? EMPTY).length}
+          discovering={pulses.has(event.id)}
+        />
+      ))}
+
+      {stacks.map((stack) => (
+        <FloorStackMarker
+          key={stack.id}
+          stack={stack}
+          lens={lens}
+          selectedEventId={selectedEventId}
+          swarm={swarm}
+          pulses={pulses}
           onSelect={onSelectEvent}
         />
       ))}

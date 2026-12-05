@@ -161,17 +161,42 @@ function event(v: unknown): DisasterEvent | null {
       typeof v.conflict_flag === 'boolean' || typeof v.conflict_flag === 'string' ? v.conflict_flag : null,
     steps: arr(v.steps).map(step),
     citations: arr(v.citations).map(citation),
+    discovered_by: arr(v.discovered_by)
+      .map((d) => (isObj(d) ? str(d.drone_id ?? d.id) : str(d)))
+      .filter(Boolean),
   };
 }
 
+const optNum = (v: unknown): number | undefined => {
+  const n = num(v, NaN);
+  return Number.isFinite(n) ? n : undefined;
+};
+
+/** Accepts `[lat, lng]`, `[lat, lng, t]`, `{lat, lng, ...}` or `{coords, t, offline, signal_pct}`. */
 function trailPoint(v: unknown): TrailPoint | null {
-  const direct = latLng(v);
-  if (direct) return { coords: direct };
-  if (isObj(v)) {
-    const coords = latLng(v.coords);
-    if (coords) return { coords, t: typeof v.t === 'number' ? v.t : undefined };
+  if (Array.isArray(v)) {
+    const coords = latLng(v);
+    return coords ? { coords, t: optNum(v[2]) } : null;
   }
-  return null;
+  if (!isObj(v)) return null;
+  const coords = latLng(v.coords) ?? latLng(v);
+  if (!coords) return null;
+  const signal = optNum(v.signal_pct);
+  return {
+    coords,
+    t: optNum(v.t ?? v.sim_time ?? v.time),
+    offline: v.offline === true || v.link === 'offline' || v.status === 'offline' ? true : undefined,
+    signal_pct: signal === undefined ? undefined : Math.min(100, Math.max(0, signal)),
+  };
+}
+
+function trail(v: unknown): TrailPoint[] {
+  const points = arr(v).map(trailPoint).filter((p): p is TrailPoint => p !== null);
+  // Oldest first when timestamps are present; otherwise keep bridge order.
+  if (points.length > 1 && points.every((p) => p.t !== undefined)) {
+    points.sort((a, b) => (a.t as number) - (b.t as number));
+  }
+  return points;
 }
 
 function drone(v: unknown): Drone | null {
@@ -187,12 +212,14 @@ function drone(v: unknown): Drone | null {
     battery_pct: pct(v.battery_pct),
     signal_pct: pct(v.signal_pct),
     assigned_event_id: str(v.assigned_event_id) || null,
-    offline_replay_trail: arr(v.offline_replay_trail)
-      .map(trailPoint)
-      .filter((p): p is TrailPoint => p !== null),
+    offline_replay_trail: trail(v.offline_replay_trail),
     found_history: arr(v.found_history)
       .map((h) => (isObj(h) ? str(h.event_id ?? h.id) : str(h)))
       .filter(Boolean),
+    scan_radius_m: (() => {
+      const r = optNum(v.scan_radius_m);
+      return r !== undefined && r > 0 ? r : null;
+    })(),
   };
 }
 

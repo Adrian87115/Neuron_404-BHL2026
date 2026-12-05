@@ -45,11 +45,18 @@ export interface DisasterEvent {
   conflict_flag: boolean | string | null;
   steps: EventStep[];
   citations: Citation[];
+  /** Optional: drone IDs the bridge credits with finding this event. Defaults to []. */
+  discovered_by: string[];
 }
 
 export interface TrailPoint {
   coords: LatLng;
+  /** Optional sim time (s) the point was recorded. */
   t?: number;
+  /** Optional: recorded while the drone had no link to the bridge (replayed later). */
+  offline?: boolean;
+  /** Optional link quality at this point, 0–100. */
+  signal_pct?: number;
 }
 
 export interface Drone {
@@ -65,6 +72,8 @@ export interface Drone {
   offline_replay_trail: TrailPoint[];
   /** Event IDs this drone has found. */
   found_history: string[];
+  /** Optional sensor footprint radius in metres; null = use the map default. */
+  scan_radius_m: number | null;
 }
 
 export type PipelineStage = 'BEGIN' | 'DEPLOY' | 'ANALYZE' | 'BRIEF';
@@ -132,3 +141,30 @@ export type Selection =
   | { kind: 'event'; id: string }
   | { kind: 'drone'; id: string }
   | { kind: 'resources' };
+
+// ---- Derived, map-side overlay types (computed in src/map/overlays.ts) ----
+
+/** Events close enough together to be treated as one structure. */
+export interface FloorStack {
+  /** Stable key: sorted member event IDs. */
+  id: string;
+  coords: LatLng;
+  /** Highest floor first. */
+  events: DisasterEvent[];
+}
+
+/** A fresh swarm discovery, shown as a ripple on the event for a few seconds. */
+export interface DiscoveryPulse {
+  eventId: string;
+  droneIds: string[];
+  /** Date.now() when the discovery was first seen. */
+  at: number;
+}
+
+/** Overlay layers the operator can toggle. */
+export interface MapLayers {
+  trails: boolean;
+  swarmLinks: boolean;
+  scanRadius: boolean;
+  floorStacks: boolean;
+}

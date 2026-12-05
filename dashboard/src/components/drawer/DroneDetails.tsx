@@ -1,4 +1,5 @@
-import { ArrowUpRight, Battery, History, MapPin, Route } from 'lucide-react';
+import { ArrowUpRight, Battery, History, MapPin, Route, WifiOff } from 'lucide-react';
+import { isDroneOffline } from '../../map/overlays';
 import type { DisasterEvent, Drone } from '../../types';
 import { DroneIcon, TONE_COLOR, batteryTone, droneStatusTone } from '../../map/icons';
 import { Badge, Metric, ProgressBar, Section, SignalMeter, formatCoords, formatLabel } from '../ui';
@@ -11,6 +12,8 @@ export interface DroneDetailsProps {
 
 export function DroneDetails({ drone, events, onOpenEvent }: DroneDetailsProps) {
   const tone = droneStatusTone(drone.status);
+  const offline = isDroneOffline(drone);
+  const replayCount = drone.offline_replay_trail.filter((p) => p.offline).length;
   const eventTitle = (id: string) => events.find((e) => e.id === id)?.title;
   const assignedTitle = drone.assigned_event_id ? eventTitle(drone.assigned_event_id) : undefined;
 
@@ -28,7 +31,18 @@ export function DroneDetails({ drone, events, onOpenEvent }: DroneDetailsProps) 
 
       <div className="chip-row">
         <Badge tone={tone}>{formatLabel(drone.status)}</Badge>
+        {replayCount > 0 && <Badge tone="gray">{replayCount} pts replayed offline</Badge>}
       </div>
+
+      {offline && (
+        <div className="offline-banner" role="status">
+          <WifiOff size={16} aria-hidden />
+          <span>
+            Link lost. The map shows the last known position and the recon trail recorded before the
+            drop.
+          </span>
+        </div>
+      )}
 
       <div className="metric-grid">
         <Metric
@@ -98,6 +112,7 @@ export function DroneDetails({ drone, events, onOpenEvent }: DroneDetailsProps) 
         </span>
         <span>
           <Route size={14} aria-hidden /> {drone.offline_replay_trail.length} trail points
+          {replayCount > 0 && ` (${replayCount} recorded offline)`}
         </span>
       </div>
     </div>

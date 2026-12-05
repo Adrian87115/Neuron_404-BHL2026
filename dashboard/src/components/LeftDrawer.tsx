@@ -3,6 +3,7 @@ import type { DisasterEvent, Drone, Resources, Selection } from '../types';
 import { EventDetails } from './drawer/EventDetails';
 import { DroneDetails } from './drawer/DroneDetails';
 import { ResourcesPanel } from './drawer/ResourcesPanel';
+import { colocatedEvents } from '../map/overlays';
 import './LeftDrawer.css';
 
 export interface LeftDrawerProps {
@@ -15,6 +16,10 @@ export interface LeftDrawerProps {
   drones: Drone[];
   resources: Resources | null;
   onOpenEvent: (id: string) => void;
+  /** Optional: open a drone (from an event's "found by" list). */
+  onOpenDrone?: (id: string) => void;
+  /** Optional: eventId → drone IDs that found it. */
+  swarm?: Map<string, string[]>;
 }
 
 const MODE_LABEL: Record<Selection['kind'], string> = {
@@ -42,13 +47,27 @@ export function LeftDrawer({
   drones,
   resources,
   onOpenEvent,
+  onOpenDrone,
+  swarm,
 }: LeftDrawerProps) {
   const visible = selection !== null && expanded;
 
   let content = null;
   if (selection?.kind === 'event') {
     const event = events.find((e) => e.id === selection.id);
-    content = event ? <EventDetails event={event} /> : <Missing kind="Event" id={selection.id} />;
+    content = event ? (
+      <EventDetails
+        event={event}
+        related={{
+          colocated: colocatedEvents(event.id, events),
+          foundBy: (swarm?.get(event.id) ?? []).map((id) => drones.find((d) => d.id === id) ?? id),
+        }}
+        onOpenEvent={onOpenEvent}
+        onOpenDrone={onOpenDrone}
+      />
+    ) : (
+      <Missing kind="Event" id={selection.id} />
+    );
   } else if (selection?.kind === 'drone') {
     const drone = drones.find((d) => d.id === selection.id);
     content = drone ? (
