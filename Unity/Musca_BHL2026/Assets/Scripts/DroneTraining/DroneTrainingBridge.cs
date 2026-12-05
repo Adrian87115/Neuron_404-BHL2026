@@ -1,0 +1,798 @@
+// Connects this scene to the Python fly-brain trainer (drones/drone_patrol_ai).
+//
+// Unity is the 3-D world: it renders every training drone's downward camera,
+// measures height above whatever is below it (street, roof, car) and stops a
+// drone at the first collision. Python owns the flight dynamics, sensor noise,
+// routes, rewards and the expert (flybrain/envs.py: UnityPatrolEnv), so no
+// ML-Agents package and no Behavior Parameters are needed.
+//
+// Usage: keep one DroneTrainingBridge in the scene (the "DroneTraining" object),
+// start the trainer, e.g.
+//     python -m flybrain.train vision --env unity --init checkpoints/vision_synthetic.pt
+// and press Play. Python creates the drones it needs. While Python is not
+// connected you can fly one drone with the keyboard to check the scene and camera.
+//
+// Protocol: see flybrain/unity_bridge.py (keep PROTOCOL_VERSION in sync).
+// Frames: +x = east, +z = north, +y = up; yaw = heading clockwise from north.
+// Built player command line: -bridgePort 5150 -bridgeHost 127.0.0.1
+//                            -bridgeQuitOnDisconnect -bridgeNoPreview
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net.Sockets;
+using System.Text;
+using UnityEngine;
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+#endif
+using Debug = UnityEngine.Debug;
+using Stopwatch = System.Diagnostics.Stopwatch;
+
+[DisallowMultipleComponent]
+public class DroneTrainingBridge : MonoBehaviour
+{
+    public const int ProtocolVersion = 1;
+    const int ModeMove = 0, ModePlaceAgl = 1, ModePlace = 2, ModeHold = 3;
+    const int StateBytes = 24;   // float x, y, z, agl, int collided, int newTargets
+
+    [Header("Connection to Python (flybrain/unity_bridge.py)")]
+    public string host = "127.0.0.1";
+    public int port = 5150;
+    [Tooltip("Longest time per rendered frame spent answering Python (ms). Higher = faster training, less responsive Editor.")]
+    public float frameBudgetMs = 50f;
+    [Tooltip("Quit (or leave Play mode) when Python disconnects. Set by -bridgeQuitOnDisconnect.")]
+    public bool quitOnDisconnect = false;
+
+    [Header("World")]
+    [Tooltip("Root of the environment model; looked up by name if empty. Its renderers give the area drones patrol.")]
+    public Transform cityRoot;
+    public string cityRootName = "narutowicza_textured";
+    [Tooltip("Add MeshColliders to environment meshes without colliders (needed for height-above-ground and crash checks).")]
+    public bool addMeshColliders = true;
+    [Tooltip("Randomised by Python (intensity is a multiple of its value in the scene). Found automatically if empty.")]
+    public Light sun;
+    [Tooltip("Objects whose names start with one of these are search targets, in addition to every EventObject.")]
+    public string[] targetNamePrefixes = { "CarCrash", "Human", "Banana Man", "male", "Emergency" };
+
+    [Header("Drones")]
+    [Tooltip("Layer of the drone bodies. Drone cameras and physics queries ignore it. 2 = built-in 'Ignore Raycast'.")]
+    public int droneLayer = 2;
+    public Color droneColor = new Color(0.95f, 0.35f, 0.1f);
+    [Tooltip("Render all drone cameras into one texture and read it back once per step (faster). Turn off if images look wrong.")]
+    public bool atlasReadback = true;
+
+    [Header("Viewing")]
+    public bool showCameraPreview = true;
+    public bool followWithMainCamera = true;
+    public int followAgent = 0;
+    [Tooltip("Fly one drone with the keyboard while Python is not connected: W/S forward, A/D sideways, R/F up/down, Q/E yaw.")]
+    public bool keyboardWhenIdle = true;
+
+    // ------------------------------------------------------------------ state
+    class Drone
+    {
+        public Transform t;
+        public Camera cam;
+        public bool collided;
+        public readonly HashSet<int> seen = new HashSet<int>();
+    }
+
+    [Serializable]
+    class Config
+    {
+        public int protocol = ProtocolVersion;
+        public int n_agents = 1;
+        public int width = 128;
+        public int height = 96;
+        public float fov_v_deg = 55.4f;
+        public float collision_radius = 0.4f;
+    }
+
+    [Serializable]
+    class EnvMessage
+    {
+        public float keep_clear = 15f;
+        public float sun_intensity = -1f;
+        public float sun_pitch = 50f;
+        public float sun_yaw = 0f;
+        public bool set_obstacles = false;
+        public float[] obstacles = new float[0];   // x, z, height, radius per obstacle
+    }
+
+    [Serializable]
+    class Info
+    {
+        public int protocol;
+        public string unity_version;
+        public string scene;
+        public float[] bounds;                      // xmin, xmax, zmin, zmax, ymin, ymax
+        public int n_agents, width, height, n_targets;
+    }
+
+    [Serializable]
+    class Ack { public int obstacles; }
+
+    static readonly Vector4 ActionScale = new Vector4(10f, 6f, 2.5f, 60f * Mathf.Deg2Rad);
+    static readonly Vector4 ResponseTau = new Vector4(0.5f, 0.5f, 0.4f, 0.25f);
+
+    TcpClient client, pendingClient;
+    IAsyncResult pendingConnect;
+    float connectDeadline, nextConnectTime;
+    NetworkStream stream;
+    BinaryReader reader;
+    readonly MemoryStream outBuffer = new MemoryStream(1 << 20);
+    BinaryWriter outWriter;
+
+    Config cfg = new Config();
+    readonly List<Drone> drones = new List<Drone>();
+    RenderTexture atlas;
+    Texture2D readTex, previewTex;
+    Color32[] previewPixels;
+    byte[] gray = new byte[0];
+    int atlasCols = 1, atlasRows = 1;
+    bool previewDirty;
+
+    Bounds worldBounds;
+    readonly List<Vector3> targets = new List<Vector3>();
+    Transform obstacleRoot;
+    readonly List<GameObject> obstacles = new List<GameObject>();
+    int queryMask;
+    float sunIntensity0 = 1f;
+    Quaternion sunRotation0 = Quaternion.identity;
+
+    Vector4 idleVelocity;
+    long stepsServed, stepsAtLastRate;
+    float rateTime, stepsPerSecond;
+    string status = "";
+
+    // -------------------------------------------------------------- lifecycle
+    void Awake()
+    {
+        ParseCommandLine();
+        Application.runInBackground = true;   // keep serving Python when the Editor is not focused
+        outWriter = new BinaryWriter(outBuffer);
+        queryMask = Physics.DefaultRaycastLayers & ~(1 << droneLayer);
+    }
+
+    void Start()
+    {
+        if (!sun) sun = FindSun();
+        if (sun) { sunIntensity0 = sun.intensity; sunRotation0 = sun.transform.rotation; }
+        obstacleRoot = new GameObject("Training Obstacles").transform;
+        SetUpWorld();
+    }
+
+    void Update()
+    {
+        if (client == null)
+        {
+            TryConnect();
+            if (client == null) { IdleUpdate(); return; }
+        }
+        ServeRequests();
+        if (Time.unscaledTime - rateTime > 1f)
+        {
+            stepsPerSecond = (stepsServed - stepsAtLastRate) / (Time.unscaledTime - rateTime);
+            stepsAtLastRate = stepsServed;
+            rateTime = Time.unscaledTime;
+        }
+        if (client != null)
+            status = $"Training with Python: {drones.Count} drones, {stepsServed} steps, {stepsPerSecond:0} steps/s";
+    }
+
+    void LateUpdate()
+    {
+        if (previewDirty && previewTex != null)
+        {
+            previewTex.SetPixels32(previewPixels);
+            previewTex.Apply(false);
+            previewDirty = false;
+        }
+        if (!followWithMainCamera || drones.Count == 0) return;
+        Camera main = Camera.main;
+        if (main == null) return;
+        Transform d = drones[Mathf.Clamp(followAgent, 0, drones.Count - 1)].t;
+        Vector3 goal = d.position - d.forward * 18f + Vector3.up * 10f;
+        float k = 1f - Mathf.Exp(-4f * Time.unscaledDeltaTime);
+        main.transform.position = Vector3.Lerp(main.transform.position, goal, k);
+        main.transform.rotation = Quaternion.Slerp(main.transform.rotation,
+            Quaternion.LookRotation(d.position - main.transform.position, Vector3.up), k);
+    }
+
+    void OnGUI()
+    {
+        GUI.Label(new Rect(10, 6, 900, 22), status);
+        if (showCameraPreview && previewTex != null && drones.Count > 0)
+        {
+            GUI.DrawTexture(new Rect(10, 28, 256, 192), previewTex, ScaleMode.ScaleToFit, false);
+            GUI.Label(new Rect(10, 222, 400, 22), $"drone {Mathf.Clamp(followAgent, 0, drones.Count - 1)} camera (what the brain sees)");
+        }
+    }
+
+    void OnDestroy()
+    {
+        CloseSocket();
+        if (atlas != null) atlas.Release();
+    }
+
+    // ------------------------------------------------------------- world setup
+    void ParseCommandLine()
+    {
+        string[] args = System.Environment.GetCommandLineArgs();
+        for (int i = 0; i < args.Length; i++)
+        {
+            string a = args[i];
+            if (a == "-bridgePort" && i + 1 < args.Length && int.TryParse(args[i + 1], out int p)) port = p;
+            else if (a == "-bridgeHost" && i + 1 < args.Length) host = args[i + 1];
+            else if (a == "-bridgeQuitOnDisconnect") quitOnDisconnect = true;
+            else if (a == "-bridgeNoPreview") showCameraPreview = false;
+        }
+    }
+
+    static Light FindSun()
+    {
+        if (RenderSettings.sun != null) return RenderSettings.sun;
+        foreach (Light l in FindObjectsByType<Light>(FindObjectsSortMode.None))
+            if (l.type == LightType.Directional) return l;
+        return null;
+    }
+
+    void SetUpWorld()
+    {
+        if (cityRoot == null && !string.IsNullOrEmpty(cityRootName))
+        {
+            GameObject go = GameObject.Find(cityRootName);
+            if (go != null) cityRoot = go.transform;
+        }
+        if (cityRoot == null)
+            Debug.LogWarning($"[DroneTrainingBridge] '{cityRootName}' not found; using every renderer in the scene as the world.");
+
+        Renderer[] renderers = cityRoot != null ? cityRoot.GetComponentsInChildren<Renderer>()
+                                                : FindObjectsByType<Renderer>(FindObjectsSortMode.None);
+        bool any = false;
+        Bounds b = new Bounds(Vector3.zero, Vector3.zero);
+        foreach (Renderer r in renderers)
+        {
+            if (r.gameObject.layer == droneLayer || r is ParticleSystemRenderer) continue;
+            if (!any) { b = r.bounds; any = true; } else b.Encapsulate(r.bounds);
+        }
+        worldBounds = any ? b : new Bounds(Vector3.zero, new Vector3(200f, 20f, 200f));
+
+        var targetRoots = CollectTargets();
+        if (addMeshColliders)
+        {
+            int added = 0, skipped = 0;
+            MeshFilter[] filters = cityRoot != null ? cityRoot.GetComponentsInChildren<MeshFilter>()
+                                                    : FindObjectsByType<MeshFilter>(FindObjectsSortMode.None);
+            AddColliders(filters, ref added, ref skipped);
+            foreach (Transform t in targetRoots) AddColliders(t.GetComponentsInChildren<MeshFilter>(), ref added, ref skipped);
+            if (added > 0 || skipped > 0)
+                Debug.Log($"[DroneTrainingBridge] added {added} MeshColliders" + (skipped > 0
+                    ? $", skipped {skipped} meshes without Read/Write enabled (enable it in their import settings for builds)" : ""));
+        }
+        Physics.SyncTransforms();
+        Vector3 mn = worldBounds.min, mx = worldBounds.max;
+        Debug.Log($"[DroneTrainingBridge] world x {mn.x:0}..{mx.x:0}, z {mn.z:0}..{mx.z:0}, y {mn.y:0.0}..{mx.y:0.0}; " +
+                  $"{targets.Count} targets; waiting for Python on {host}:{port}");
+    }
+
+    void AddColliders(MeshFilter[] filters, ref int added, ref int skipped)
+    {
+        foreach (MeshFilter mf in filters)
+        {
+            if (mf == null || mf.sharedMesh == null || mf.gameObject.layer == droneLayer) continue;
+            if (mf.GetComponent<Collider>() != null) continue;
+            if (!Application.isEditor && !mf.sharedMesh.isReadable) { skipped++; continue; }
+            mf.gameObject.AddComponent<MeshCollider>().sharedMesh = mf.sharedMesh;
+            added++;
+        }
+    }
+
+    List<Transform> CollectTargets()
+    {
+        var candidates = new HashSet<Transform>();
+        foreach (EventObject e in FindObjectsByType<EventObject>(FindObjectsSortMode.None)) candidates.Add(e.transform);
+        foreach (Transform t in FindObjectsByType<Transform>(FindObjectsSortMode.None))
+        {
+            if (t.gameObject.layer == droneLayer) continue;
+            foreach (string prefix in targetNamePrefixes)
+                if (!string.IsNullOrEmpty(prefix) && t.name.StartsWith(prefix, StringComparison.Ordinal)) { candidates.Add(t); break; }
+        }
+        var roots = new List<Transform>();
+        foreach (Transform t in candidates)
+        {
+            bool nested = false;
+            for (Transform p = t.parent; p != null && !nested; p = p.parent) nested = candidates.Contains(p);
+            if (!nested) roots.Add(t);
+        }
+        targets.Clear();
+        foreach (Transform t in roots) targets.Add(t.position);
+        return roots;
+    }
+
+    // ------------------------------------------------------------- networking
+    void TryConnect()
+    {
+        if (pendingClient == null)
+        {
+            if (Time.unscaledTime < nextConnectTime) return;
+            nextConnectTime = Time.unscaledTime + 1f;
+            try
+            {
+                pendingClient = new TcpClient { NoDelay = true };
+                pendingConnect = pendingClient.BeginConnect(host, port, null, null);
+                connectDeadline = Time.unscaledTime + 2f;
+            }
+            catch (Exception) { DropPending(); }
+            return;
+        }
+        if (!pendingConnect.IsCompleted)
+        {
+            if (Time.unscaledTime > connectDeadline) DropPending();
+            return;
+        }
+        try
+        {
+            pendingClient.EndConnect(pendingConnect);
+            client = pendingClient;
+            pendingClient = null;
+            pendingConnect = null;
+            stream = client.GetStream();
+            stream.ReadTimeout = 60000;
+            stream.WriteTimeout = 60000;
+            reader = new BinaryReader(stream);
+            DestroyDrones();
+            QualitySettings.vSyncCount = 0;
+            stepsServed = stepsAtLastRate = 0;
+            Debug.Log($"[DroneTrainingBridge] connected to Python at {host}:{port}");
+        }
+        catch (Exception) { DropPending(); }
+    }
+
+    void DropPending()
+    {
+        try { pendingClient?.Close(); } catch (Exception) { }
+        pendingClient = null;
+        pendingConnect = null;
+    }
+
+    void ServeRequests()
+    {
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            while (client != null)
+            {
+                double leftMs = frameBudgetMs - sw.Elapsed.TotalMilliseconds;
+                if (leftMs <= 0) break;
+                if (!client.Client.Poll((int)Math.Min(leftMs * 1000.0, 20000.0), SelectMode.SelectRead)) continue;
+                HandleMessage();   // Poll is also true when the peer closed: the read then throws
+            }
+        }
+        catch (Exception e) when (e is IOException || e is SocketException || e is ObjectDisposedException)
+        {
+            Disconnect(e.Message);
+        }
+    }
+
+    void HandleMessage()
+    {
+        uint length = reader.ReadUInt32();
+        if (length == 0 || length > 256u * 1024u * 1024u) throw new IOException($"bad message length {length}");
+        byte[] payload = reader.ReadBytes((int)length);
+        if (payload.Length != length) throw new EndOfStreamException("connection closed mid-message");
+        char kind = (char)payload[0];
+        if (kind == 'Q') { Disconnect("Python closed the session"); return; }
+        try
+        {
+            switch (kind)
+            {
+                case 'C': SendJson('I', Configure(Encoding.UTF8.GetString(payload, 1, payload.Length - 1))); break;
+                case 'E': SendJson('K', SetEnvironment(Encoding.UTF8.GetString(payload, 1, payload.Length - 1))); break;
+                case 'S': Step(payload); break;
+                default: throw new InvalidDataException($"unknown message type '{kind}'");
+            }
+        }
+        catch (Exception e) when (!(e is IOException || e is SocketException || e is ObjectDisposedException))
+        {
+            Debug.LogException(e);
+            BeginMessage('X');
+            outWriter.Write(Encoding.UTF8.GetBytes(e.GetType().Name + ": " + e.Message));
+            EndMessage();
+        }
+    }
+
+    void BeginMessage(char kind)
+    {
+        outBuffer.SetLength(0);
+        outWriter.Write(0u);                // length, patched in EndMessage
+        outWriter.Write((byte)kind);
+    }
+
+    void EndMessage()
+    {
+        outWriter.Flush();
+        int total = (int)outBuffer.Length;
+        outBuffer.Position = 0;
+        outWriter.Write((uint)(total - 4));
+        outWriter.Flush();
+        stream.Write(outBuffer.GetBuffer(), 0, total);
+        outBuffer.Position = total;
+    }
+
+    void SendJson(char kind, string json)
+    {
+        BeginMessage(kind);
+        outWriter.Write(Encoding.UTF8.GetBytes(json));
+        EndMessage();
+    }
+
+    void Disconnect(string reason)
+    {
+        Debug.Log($"[DroneTrainingBridge] disconnected: {reason}");
+        CloseSocket();
+        DestroyDrones();
+        ClearObstacles();
+        if (sun) { sun.intensity = sunIntensity0; sun.transform.rotation = sunRotation0; }
+        nextConnectTime = Time.unscaledTime + 1f;
+        if (quitOnDisconnect)
+        {
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.isPlaying = false;
+#else
+            Application.Quit();
+#endif
+        }
+    }
+
+    void CloseSocket()
+    {
+        try { reader?.Close(); } catch (Exception) { }
+        try { client?.Close(); } catch (Exception) { }
+        DropPending();
+        reader = null;
+        stream = null;
+        client = null;
+    }
+
+    // --------------------------------------------------------------- handlers
+    string Configure(string json)
+    {
+        var c = new Config();
+        JsonUtility.FromJsonOverwrite(json, c);
+        if (c.protocol != ProtocolVersion)
+            throw new InvalidDataException($"Python speaks protocol {c.protocol}, this scene {ProtocolVersion}; update the scripts");
+        if (c.n_agents < 1 || c.n_agents > 256) throw new InvalidDataException($"n_agents {c.n_agents} out of range 1..256");
+        if (c.width < 8 || c.height < 8 || c.width > 1024 || c.height > 1024) throw new InvalidDataException("bad image size");
+        cfg = c;
+        DestroyDrones();
+        CreateRenderTargets(c.n_agents);
+        Vector3 centre = worldBounds.center;
+        for (int i = 0; i < c.n_agents; i++)
+        {
+            Drone d = CreateDrone(i);
+            d.t.position = new Vector3(centre.x, SurfaceHeight(centre.x, centre.z) + 30f, centre.z);
+        }
+        Vector3 mn = worldBounds.min, mx = worldBounds.max;
+        var info = new Info
+        {
+            protocol = ProtocolVersion,
+            unity_version = Application.unityVersion,
+            scene = gameObject.scene.name,
+            bounds = new[] { mn.x, mx.x, mn.z, mx.z, mn.y, mx.y },
+            n_agents = c.n_agents, width = c.width, height = c.height, n_targets = targets.Count,
+        };
+        return JsonUtility.ToJson(info);
+    }
+
+    string SetEnvironment(string json)
+    {
+        var m = new EnvMessage();
+        JsonUtility.FromJsonOverwrite(json, m);
+        if (sun && m.sun_intensity >= 0f)
+        {
+            sun.intensity = sunIntensity0 * m.sun_intensity;
+            sun.transform.rotation = Quaternion.Euler(m.sun_pitch, m.sun_yaw, 0f);
+        }
+        if (m.set_obstacles)
+        {
+            ClearObstacles();
+            for (int k = 0; k + 3 < m.obstacles.Length; k += 4)
+            {
+                float x = m.obstacles[k], z = m.obstacles[k + 1], h = m.obstacles[k + 2], r = m.obstacles[k + 3];
+                bool nearDrone = false;
+                foreach (Drone d in drones)
+                    nearDrone |= new Vector2(d.t.position.x - x, d.t.position.z - z).magnitude < m.keep_clear + r;
+                if (nearDrone) continue;
+                float baseY = GroundHeight(x, z);
+                GameObject g = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                g.name = "Obstacle";
+                g.transform.SetParent(obstacleRoot, false);
+                g.transform.position = new Vector3(x, baseY + h / 2f, z);
+                g.transform.localScale = new Vector3(2f * r, h / 2f, 2f * r);
+                float shade = UnityEngine.Random.Range(0.25f, 0.75f);
+                g.GetComponent<Renderer>().material.color = new Color(shade, shade, shade);
+                obstacles.Add(g);
+            }
+            Physics.SyncTransforms();
+        }
+        return JsonUtility.ToJson(new Ack { obstacles = obstacles.Count });
+    }
+
+    void Step(byte[] payload)
+    {
+        int n;
+        using (var br = new BinaryReader(new MemoryStream(payload, 1, payload.Length - 1)))
+        {
+            n = br.ReadInt32();
+            if (n != drones.Count) throw new InvalidDataException($"step for {n} drones, but {drones.Count} exist (send config first)");
+            for (int i = 0; i < n; i++)
+            {
+                int mode = br.ReadInt32();
+                var p = new Vector3(br.ReadSingle(), br.ReadSingle(), br.ReadSingle());
+                float yaw = br.ReadSingle();
+                drones[i].collided = Apply(drones[i], mode, p, yaw);
+            }
+        }
+        int w = cfg.width, h = cfg.height;
+        BeginMessage('O');
+        outWriter.Write(n); outWriter.Write(h); outWriter.Write(w);
+        for (int i = 0; i < n; i++)
+        {
+            Drone d = drones[i];
+            Vector3 p = d.t.position;
+            outWriter.Write(p.x); outWriter.Write(p.y); outWriter.Write(p.z);
+            outWriter.Write(HeightAboveGround(p));
+            outWriter.Write(d.collided ? 1 : 0);
+            outWriter.Write(NewTargetsInView(d));
+        }
+        RenderAll();
+        outWriter.Write(gray, 0, n * w * h);
+        EndMessage();
+        stepsServed++;
+    }
+
+    // ------------------------------------------------------------ drone logic
+    bool Apply(Drone d, int mode, Vector3 target, float yawDeg)
+    {
+        bool collided = false;
+        Quaternion rot = Quaternion.Euler(0f, yawDeg, 0f);
+        switch (mode)
+        {
+            case ModeMove:
+            {
+                Vector3 p0 = d.t.position, delta = target - p0, end = target;
+                float dist = delta.magnitude, r = cfg.collision_radius;
+                if (dist > 1e-5f && Physics.SphereCast(p0, r, delta / dist, out RaycastHit hit, dist, queryMask, QueryTriggerInteraction.Ignore))
+                {
+                    collided = true;
+                    end = p0 + delta / dist * Mathf.Max(0f, hit.distance - 0.01f);
+                }
+                if (!collided && Physics.CheckSphere(end, r, queryMask, QueryTriggerInteraction.Ignore))
+                {
+                    collided = true;
+                    end = p0;
+                }
+                d.t.SetPositionAndRotation(end, rot);
+                break;
+            }
+            case ModePlaceAgl:
+                d.t.SetPositionAndRotation(new Vector3(target.x, SurfaceHeight(target.x, target.z) + target.y, target.z), rot);
+                d.seen.Clear();
+                break;
+            case ModePlace:
+                d.t.SetPositionAndRotation(target, rot);
+                d.seen.Clear();
+                break;
+            case ModeHold:
+                break;
+            default:
+                throw new InvalidDataException($"bad mode {mode}");
+        }
+        return collided;
+    }
+
+    float SurfaceHeight(float x, float z)
+    {
+        var from = new Vector3(x, worldBounds.max.y + 200f, z);
+        return Physics.Raycast(from, Vector3.down, out RaycastHit hit, worldBounds.size.y + 2000f, queryMask, QueryTriggerInteraction.Ignore)
+            ? hit.point.y : worldBounds.min.y;
+    }
+
+    float GroundHeight(float x, float z)
+    {
+        // lowest surface under (x, z): obstacles stand on the street, not on roofs
+        var from = new Vector3(x, worldBounds.max.y + 200f, z);
+        RaycastHit[] hits = Physics.RaycastAll(from, Vector3.down, worldBounds.size.y + 2000f, queryMask, QueryTriggerInteraction.Ignore);
+        float y = float.PositiveInfinity;
+        foreach (RaycastHit hit in hits) y = Mathf.Min(y, hit.point.y);
+        return float.IsInfinity(y) ? worldBounds.min.y : y;
+    }
+
+    float HeightAboveGround(Vector3 p)
+    {
+        return Physics.Raycast(p, Vector3.down, out RaycastHit hit, 5000f, queryMask, QueryTriggerInteraction.Ignore)
+            ? hit.distance : p.y - worldBounds.min.y;
+    }
+
+    int NewTargetsInView(Drone d)
+    {
+        int found = 0;
+        for (int j = 0; j < targets.Count; j++)
+        {
+            if (d.seen.Contains(j)) continue;
+            Vector3 v = d.cam.WorldToViewportPoint(targets[j]);
+            if (v.z > 0f && v.x >= 0f && v.x <= 1f && v.y >= 0f && v.y <= 1f) { d.seen.Add(j); found++; }
+        }
+        return found;
+    }
+
+    // -------------------------------------------------------------- rendering
+    void CreateRenderTargets(int n)
+    {
+        int w = cfg.width, h = cfg.height;
+        atlasCols = atlasReadback ? Mathf.CeilToInt(Mathf.Sqrt(n)) : 1;
+        atlasRows = atlasReadback ? Mathf.CeilToInt(n / (float)atlasCols) : 1;
+        if (atlas != null) { atlas.Release(); Destroy(atlas); }
+        atlas = new RenderTexture(atlasCols * w, atlasRows * h, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB)
+        {
+            antiAliasing = 1,
+            name = "DroneCameraAtlas",
+        };
+        atlas.Create();
+        if (readTex != null) Destroy(readTex);
+        readTex = new Texture2D(atlas.width, atlas.height, TextureFormat.RGBA32, false);
+        if (previewTex != null) Destroy(previewTex);
+        previewTex = new Texture2D(w, h, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point };
+        previewPixels = new Color32[w * h];
+        gray = new byte[n * w * h];
+    }
+
+    Drone CreateDrone(int index)
+    {
+        var root = new GameObject($"TrainingDrone {index}");
+        root.layer = droneLayer;
+        AddPart(root.transform, PrimitiveType.Cube, Vector3.zero, new Vector3(0.8f, 0.18f, 0.8f), droneColor);
+        AddPart(root.transform, PrimitiveType.Cube, new Vector3(0f, 0f, 0.5f), new Vector3(0.2f, 0.12f, 0.35f), Color.white);  // nose
+
+        var camGo = new GameObject("DownCamera");
+        camGo.layer = droneLayer;
+        camGo.transform.SetParent(root.transform, false);
+        camGo.transform.localPosition = new Vector3(0f, -0.15f, 0f);
+        camGo.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);   // looks down, image top = nose
+        Camera cam = camGo.AddComponent<Camera>();
+        cam.enabled = false;                                              // rendered on demand
+        cam.fieldOfView = cfg.fov_v_deg;                                  // vertical, = BrainConfig.crop_fov_deg
+        cam.nearClipPlane = 0.3f;
+        cam.farClipPlane = 3000f;
+        cam.cullingMask = ~(1 << droneLayer);
+        cam.allowMSAA = false;
+        cam.allowHDR = false;
+        cam.targetTexture = atlas;
+        int cell = atlasReadback ? index : 0;
+        cam.rect = new Rect((cell % atlasCols) / (float)atlasCols, (cell / atlasCols) / (float)atlasRows,
+                            1f / atlasCols, 1f / atlasRows);
+        cam.aspect = cfg.width / (float)cfg.height;
+
+        var d = new Drone { t = root.transform, cam = cam };
+        drones.Add(d);
+        return d;
+    }
+
+    void AddPart(Transform parent, PrimitiveType type, Vector3 pos, Vector3 scale, Color color)
+    {
+        GameObject g = GameObject.CreatePrimitive(type);
+        g.layer = droneLayer;
+        Collider c = g.GetComponent<Collider>();
+        if (c != null) { c.enabled = false; Destroy(c); }
+        g.transform.SetParent(parent, false);
+        g.transform.localPosition = pos;
+        g.transform.localScale = scale;
+        g.GetComponent<Renderer>().material.color = color;
+    }
+
+    void RenderAll()
+    {
+        int n = drones.Count, w = cfg.width, h = cfg.height;
+        int perPass = atlasCols * atlasRows;
+        RenderTexture previous = RenderTexture.active;
+        for (int start = 0; start < n; start += perPass)
+        {
+            int count = Math.Min(perPass, n - start);
+            for (int k = 0; k < count; k++)
+            {
+                Camera cam = drones[start + k].cam;
+                cam.targetTexture = atlas;
+                cam.Render();
+            }
+            RenderTexture.active = atlas;
+            readTex.ReadPixels(new Rect(0, 0, atlas.width, atlas.height), 0, 0, false);
+            RenderTexture.active = previous;
+            var px = readTex.GetPixelData<Color32>(0);
+            int texW = atlas.width;
+            for (int k = 0; k < count; k++)
+            {
+                int cell = atlasReadback ? start + k : 0;
+                int cx = (cell % atlasCols) * w, cy = (cell / atlasCols) * h;
+                int dst = (start + k) * w * h;
+                bool preview = showCameraPreview && start + k == Mathf.Clamp(followAgent, 0, n - 1);
+                for (int row = 0; row < h; row++)          // row 0 = top of the picture
+                {
+                    int src = (cy + h - 1 - row) * texW + cx;   // texture rows run bottom-up
+                    int o = dst + row * w;
+                    for (int col = 0; col < w; col++)
+                    {
+                        Color32 c = px[src + col];
+                        byte g = (byte)((77 * c.r + 150 * c.g + 29 * c.b) >> 8);
+                        gray[o + col] = g;
+                        if (preview) previewPixels[(h - 1 - row) * w + col] = new Color32(g, g, g, 255);
+                    }
+                }
+                if (preview) previewDirty = true;
+            }
+        }
+    }
+
+    void DestroyDrones()
+    {
+        foreach (Drone d in drones) if (d.t != null) Destroy(d.t.gameObject);
+        drones.Clear();
+    }
+
+    void ClearObstacles()
+    {
+        foreach (GameObject g in obstacles)
+        {
+            if (g == null) continue;
+            g.SetActive(false);        // leaves the physics scene now; Destroy happens at frame end
+            Destroy(g);
+        }
+        obstacles.Clear();
+    }
+
+    // ------------------------------------------------------- keyboard (idle)
+    void IdleUpdate()
+    {
+        status = $"Waiting for Python on {host}:{port} (python -m flybrain.train ... --env unity)";
+        if (!keyboardWhenIdle) return;
+        if (drones.Count == 0)
+        {
+            cfg = new Config();
+            CreateRenderTargets(1);
+            Drone nd = CreateDrone(0);
+            Vector3 c = worldBounds.center;
+            nd.t.position = new Vector3(c.x, SurfaceHeight(c.x, c.z) + 30f, c.z);
+            idleVelocity = Vector4.zero;
+        }
+        Drone d = drones[0];
+        float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
+        Vector4 sp = Vector4.Scale(ReadKeyboard(), ActionScale);
+        for (int i = 0; i < 4; i++)
+            idleVelocity[i] += (sp[i] - idleVelocity[i]) * (1f - Mathf.Exp(-dt / ResponseTau[i]));
+        Vector3 v = d.t.forward * idleVelocity.x + d.t.right * idleVelocity.y + Vector3.up * idleVelocity.z;
+        float yaw = d.t.eulerAngles.y + idleVelocity.w * Mathf.Rad2Deg * dt;
+        if (Apply(d, ModeMove, d.t.position + v * dt, yaw)) idleVelocity = Vector4.zero;
+        RenderAll();
+        status += $" | keyboard: W/S A/D R/F Q/E | height above ground {HeightAboveGround(d.t.position):0.0} m";
+    }
+
+    static Vector4 ReadKeyboard()
+    {
+#if ENABLE_INPUT_SYSTEM
+        Keyboard k = Keyboard.current;
+        if (k == null) return Vector4.zero;
+        return new Vector4(Axis(k.wKey.isPressed || k.upArrowKey.isPressed, k.sKey.isPressed || k.downArrowKey.isPressed),
+                           Axis(k.dKey.isPressed || k.rightArrowKey.isPressed, k.aKey.isPressed || k.leftArrowKey.isPressed),
+                           Axis(k.rKey.isPressed, k.fKey.isPressed),
+                           Axis(k.eKey.isPressed, k.qKey.isPressed));
+#elif ENABLE_LEGACY_INPUT_MANAGER
+        return new Vector4(Axis(Input.GetKey(KeyCode.W), Input.GetKey(KeyCode.S)), Axis(Input.GetKey(KeyCode.D), Input.GetKey(KeyCode.A)),
+                           Axis(Input.GetKey(KeyCode.R), Input.GetKey(KeyCode.F)), Axis(Input.GetKey(KeyCode.E), Input.GetKey(KeyCode.Q)));
+#else
+        return Vector4.zero;
+#endif
+    }
+
+    static float Axis(bool positive, bool negative) => (positive ? 1f : 0f) - (negative ? 1f : 0f);
+}

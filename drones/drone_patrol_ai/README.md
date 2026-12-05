@@ -124,8 +124,14 @@ simulator/Unity images → imitation of the classical controller → PPO in Unit
 `DroneAI(pilot=FlyBrainPilot(ckpt), detector=MushroomBodyNoveltyDetector())`. The safety
 supervisor above stays in charge.
 
-Design, rationale and results: **[docs/FLYBRAIN.md](docs/FLYBRAIN.md)**. Unity setup:
-**[unity/README.md](unity/README.md)**.
+Every stage except the synthetic one runs either in the Python simulator (`--env pysim`,
+default) or in the **Unity scene** `Unity/Musca_BHL2026` (`--env unity`): a 3-D city street
+with buildings, crashed cars and people. Unity renders the cameras and detects collisions
+over a plain TCP bridge (`flybrain/unity_bridge.py` ↔ `DroneTrainingBridge.cs`, no ML-Agents);
+dynamics, rewards and the expert stay in Python, so both backends train the same task.
+
+Design, rationale and results: **[docs/FLYBRAIN.md](docs/FLYBRAIN.md)**. Unity setup and
+training: **[unity/README.md](unity/README.md)**.
 
 ```bash
 pip install torch
@@ -135,6 +141,11 @@ python -m flybrain.train vision  --init checkpoints/vision_synthetic.pt
 python -m flybrain.train imitate --init checkpoints/vision.pt
 python -m flybrain.train ppo     --init checkpoints/imitate.pt
 python -m flybrain.train evaluate --init checkpoints/ppo.pt   # vs. the classical controller
+
+# the same stages in the Unity scene: press Play in the Editor when asked
+python -m flybrain.train vision  --env unity --init checkpoints/vision_synthetic.pt
+python -m flybrain.train ppo     --env unity --init checkpoints/imitate.pt --obstacles 15
+python -m flybrain.train watch   --env unity --init checkpoints/ppo.pt   # watch it fly
 ```
 
 ## Layout
@@ -149,17 +160,20 @@ drone_ai/
   imu.py        accel/gyro output (pass-through or synthesised)
   telemetry.py  packet format, file / TCP transports, decoder
   geo.py        frames, lat/lon <-> local metres, geofence test
-sim/            kinematic drone + camera simulator, demo scenarios
+sim/            kinematic drone + camera simulator, demo scenarios,
+                unity_mock.py: Python stand-in for the Unity side (tests, dry runs)
 flybrain/
   connectome/   Drosophila optic-lobe connectome (from flyvis, MIT licence)
   optic_lobe.py connectome-constrained network, pruning, initialisation
   regions.py    lobula plate, central complex, mushroom body
   brain.py      FlyBrain = eye -> optic lobe -> lobula plate + central complex -> descending neurons
   stimuli.py    synthetic optic-flow stimuli
-  envs.py       training environments (Python simulator / Unity ML-Agents)
+  envs.py       training environments (Python simulator / Unity scene)
+  unity_bridge.py  TCP bridge to Unity: wire format, launching a build
   train.py      staged training (vision-synthetic, vision, imitate, ppo, evaluate)
   pilot.py      DroneAI integration + mushroom-body novelty detector
-unity/          C# agent + obstacle spawner for Unity ML-Agents, setup guide
+unity/          guide to training in the Unity project (../../Unity/Musca_BHL2026,
+                Assets/Scripts/DroneTraining/DroneTrainingBridge.cs)
 docs/FLYBRAIN.md
 tests/
 ```

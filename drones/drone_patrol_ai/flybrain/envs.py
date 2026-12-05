@@ -2,8 +2,10 @@
 
 * ``PySimPatrolEnv``  - the kinematic simulator in ``sim/`` (fast, no Unity needed;
   used for unit tests, debugging and pre-training).
-* ``UnityPatrolEnv``  - a Unity build using ML-Agents (``unity/``) for 3-D scenes,
-  obstacles, lighting and domain randomisation.
+* ``UnityPatrolEnv``  - the Unity scene (city model, buildings, cars, people, lighting)
+  as the 3-D world, connected through ``flybrain/unity_bridge.py`` (plain TCP, no
+  ML-Agents). Unity renders the camera and checks collisions; dynamics, sensor
+  noise, routes, rewards and the expert are the same Python code as above.
 
 Both return, per step, batched numpy arrays:
 
@@ -15,6 +17,7 @@ Both return, per step, batched numpy arrays:
                  ego_target (N,4)     - true angular ego-motion, for vision pre-training
                  privileged (N,P)     - true state, for the critic only
                  reset (N,) bool      - env was reset at this step (clear brain state)
+                 waypoint_reached, failed (N,) bool; targets_found (N,) int (Unity only)
 
 The brain only ever receives ``obs``; ``info`` is used by the training losses.
 """
@@ -43,7 +46,7 @@ def _wrap(a):
 
 
 # --------------------------------------------------------------- reward spec
-# Shared with unity/Assets/Scripts/DronePatrolAgent.cs - keep in sync.
+# Used by both backends (the Unity C# side computes no reward).
 REWARD = dict(
     progress=0.5,  # per metre of progress towards the active waypoint
     waypoint=2.0,  # waypoint reached
@@ -51,6 +54,7 @@ REWARD = dict(
     smooth=-0.05,  # per unit squared change of normalised action
     crash=-10.0,  # hit ground/obstacle (episode ends)
     out_of_area=-10.0,  # left patrol area + margin (episode ends)
+    target=0.0,  # per newly seen target (crash, person, ...) in the camera; Unity only
 )
 
 
@@ -193,95 +197,255 @@ class PySimPatrolEnv:
 
 
 class UnityPatrolEnv:
-    """ML-Agents backend. Requires ``pip install mlagents-envs`` and a Unity build
-    of ``unity/`` (or ``file_name=None`` to connect to the running Editor).
+    """The Unity scene as a 3-D world for the patrol task (``n_envs`` drones fly in it at once).
 
-    Vector observation layout written by DronePatrolAgent.cs (keep in sync):
-      [0:4]   vel (forward, right, up, yaw_rate)     [4] alt      [5] alt_target
-      [6]     compass   [7] compass_valid             [8] goal_dir [9] goal_dist [10] goal_valid
-      [11:15] expert_action   [15:19] ego_target      [19:27] privileged
-    Visual observation 0: greyscale camera (H, W, 1) in 0..1.
+    Unity renders each drone's downward camera, measures height above whatever is
+    below it (street, roof, car: like a rangefinder) and stops a drone at the first
+    collision. Everything else - first-order flight-controller model, wind, sensor
+    errors, routes, rewards, termination and the expert - runs here, with the same
+    code and constants as ``PySimPatrolEnv``, so both backends train the same task.
+
+    Start Unity first or let ``file_name`` launch a build:
+        env = UnityPatrolEnv(file_name=None)                  # Editor: press Play
+        env = UnityPatrolEnv(file_name="Builds/Musca.x86_64") # standalone player
+
+    Patrol areas are placed inside the scene's bounds (reported by Unity, inset by
+    ``area_inset``), so the drones stay over the modelled city. ``alt`` in the
+    observations, the expert and the reward is height above ground level (AGL).
     """
 
-    VEC_DIM = 27
+    TAU = np.array([0.5, 0.5, 0.4, 0.25])  # flight-controller response, as sim/simulator.py
 
-    def __init__(self, file_name: str | None, n_envs_hint: int = 8, worker_id: int = 0,
-                 time_scale: float = 20.0, no_graphics: bool = False, seed: int = 0):
-        from mlagents_envs.environment import UnityEnvironment
-        from mlagents_envs.side_channel.engine_configuration_channel import EngineConfigurationChannel
+    def __init__(self, file_name: str | None = None, n_envs: int = 8, port: int | None = None,
+                 worker_id: int = 0, seed: int = 0, episode_s: float = 90.0, rate_hz: float = 20.0,
+                 camera: CameraConfig | None = None, alt_range: tuple[float, float] = (20.0, 40.0),
+                 area_size: tuple[float, float] = (40.0, 120.0), area_inset: float = 20.0,
+                 out_margin: float = 20.0, compass_dropout: float = 0.2, gps_like_noise_m: float = 1.0,
+                 max_wind: float = 2.0, obstacles: int = 0, relight_every: int = 1200,
+                 image_noise: float = 2.0, bridge=None, **bridge_kw):
+        from .unity_bridge import DEFAULT_PORT, UnityBridge
 
-        self._ch = EngineConfigurationChannel()
-        # NB: camera sensors need rendering -> do not use no_graphics for training
-        self.env = UnityEnvironment(file_name=file_name, worker_id=worker_id, seed=seed,
-                                    no_graphics=no_graphics, side_channels=[self._ch])
-        self._ch.set_configuration_parameters(time_scale=time_scale)
-        self.env.reset()
-        self.behavior = list(self.env.behavior_specs)[0]
-        self.spec = self.env.behavior_specs[self.behavior]
-        shapes = [o.shape for o in self.spec.observation_specs]
-        self.vis_i = next(i for i, sh in enumerate(shapes) if len(sh) == 3)
-        self.vec_i = next(i for i, sh in enumerate(shapes) if len(sh) == 1)
-        if shapes[self.vec_i][0] != self.VEC_DIM:
-            raise ValueError(f"vector obs size {shapes[self.vec_i][0]} != {self.VEC_DIM}; "
-                             "check DronePatrolAgent.cs / Behavior Parameters")
-        ds, _ = self.env.get_steps(self.behavior)
-        self.agent_ids = list(ds.agent_id)
-        self.n = len(self.agent_ids)
-        self.prev_action = np.zeros((self.n, 4))
-        self.dt = 0.05  # decision period set in the Unity scene (20 Hz)
+        self.n = n_envs
+        self.dt = 1.0 / rate_hz
+        self.max_steps = int(episode_s * rate_hz)
+        self.rng = np.random.default_rng(seed)
+        self.camera = camera or CameraConfig(width_px=128, height_px=96)
+        c = self.camera
+        fov_v = math.degrees(2 * math.atan(math.tan(math.radians(c.hfov_deg) / 2) * c.height_px / c.width_px))
+        if bridge is None:
+            bridge = UnityBridge(file_name, port=(port or DEFAULT_PORT) + worker_id, n_agents=n_envs,
+                                 width=c.width_px, height=c.height_px, fov_v_deg=fov_v, **bridge_kw)
+        self.bridge = bridge
+        self.limits = LimitsConfig()
+        self.patrol_cfg = PatrolConfig(acceptance_radius=4.0)
+        self.follower = WaypointFollower(self.limits, self.patrol_cfg)
+        self.alt_range, self.area_size = alt_range, area_size
+        self.out_margin, self.compass_dropout, self.pos_noise = out_margin, compass_dropout, gps_like_noise_m
+        self.max_wind, self.n_obstacles, self.relight_every = max_wind, obstacles, relight_every
+        self.image_noise = image_noise
+        x0, x1, z0, z1 = self.bridge.bounds[:4]
+        inset = min(area_inset, 0.25 * (x1 - x0), 0.25 * (z1 - z0))
+        self.world = (z0 + inset, z1 - inset, x0 + inset, x1 - inset)  # north_min, north_max, east_min, east_max
 
-    def _split(self, visual: np.ndarray, vec: np.ndarray):
-        img = (visual[..., 0] * 255).astype(np.uint8)
-        obs = {
-            "image": img, "vel": vec[:, 0:4], "alt": vec[:, 4], "alt_target": vec[:, 5],
-            "compass": vec[:, 6], "compass_valid": vec[:, 7], "goal_dir": vec[:, 8],
-            "goal_dist": vec[:, 9], "goal_valid": vec[:, 10], "prev_action": self.prev_action.copy(),
-        }
-        info = {"expert_action": vec[:, 11:15], "ego_target": vec[:, 15:19], "privileged": vec[:, 19:27]}
-        return obs, info
+        n = n_envs
+        self.pos = np.zeros((n, 3))  # Unity world x (east), y (up), z (north)
+        self.heading = np.zeros(n)
+        self.vel = np.zeros((n, 4))  # true forward, right, up, yaw rate
+        self.agl = np.zeros(n)
+        self.images = np.zeros((n, c.height_px, c.width_px), np.uint8)
+        self.routes: list[list[Waypoint]] = [[] for _ in range(n)]
+        self.wp_idx = np.zeros(n, int)
+        self.steps = np.zeros(n, int)
+        self.prev_action = np.zeros((n, 4))
+        self.prev_dist = np.zeros(n)
+        self.area = np.zeros((n, 4))
+        self.compass_ok = np.ones(n, bool)
+        self.vel_bias = np.zeros((n, 2))
+        self.vel_scale = np.zeros(n)
+        self.yaw_bias = np.zeros(n)
+        self.wind = np.zeros((n, 2))  # north, east m/s
+        self.gain = np.ones(n)
+        self._start_agl = np.zeros(n)
+        self.total_steps = 0
+        self.t = 0.0
 
-    def _gather(self):
-        ds, ts = self.env.get_steps(self.behavior)
-        n = self.n
-        visual = np.zeros((n, *self.spec.observation_specs[self.vis_i].shape), np.float32)
-        vec = np.zeros((n, self.VEC_DIM), np.float32)
-        reward = np.zeros(n)
-        done = np.zeros(n, bool)
-        pos = {a: k for k, a in enumerate(self.agent_ids)}
-        for steps, term in ((ts, True), (ds, False)):
-            for j, a in enumerate(steps.agent_id):
-                k = pos[a]
-                if term:
-                    done[k] = True
-                    reward[k] += steps.reward[j]
-                    continue
-                visual[k], vec[k] = steps.obs[self.vis_i][j], steps.obs[self.vec_i][j]
-                reward[k] += steps.reward[j]
-        return visual, vec, reward, done
-
+    # ------------------------------------------------------------------ api
     def reset(self) -> tuple[dict, dict]:
-        self.env.reset()
-        visual, vec, _, _ = self._gather()
-        obs, info = self._split(visual, vec)
+        self._randomise_world()
+        for i in range(self.n):
+            self._new_episode(i)
+        self._place(np.ones(self.n, bool))
+        obs, info = self._observe()
         info["reset"] = np.ones(self.n, bool)
         return obs, info
 
     def step(self, action: np.ndarray):
-        from mlagents_envs.base_env import ActionTuple
+        from .unity_bridge import MOVE
 
-        action = np.clip(np.asarray(action, np.float32), -1, 1)
-        ds, _ = self.env.get_steps(self.behavior)
-        pos = {a: k for k, a in enumerate(self.agent_ids)}
-        self.env.set_actions(self.behavior, ActionTuple(continuous=action[[pos[a] for a in ds.agent_id]]))
-        self.env.step()
-        visual, vec, reward, done = self._gather()
-        self.prev_action = np.where(done[:, None], 0.0, action)
-        obs, info = self._split(visual, vec)
-        info["reset"] = done
+        action = np.clip(np.asarray(action, float), -1, 1)
+        # flight-controller model (same as DroneSim.advance) + wind drift
+        target = action * ACTION_SCALE
+        self.vel += (target - self.vel) * (1 - np.exp(-self.dt / self.TAU))
+        f, r, u, w = self.vel.T
+        c, s = np.cos(self.heading), np.sin(self.heading)
+        vn = f * c - r * s + 0.2 * self.wind[:, 0]
+        ve = f * s + r * c + 0.2 * self.wind[:, 1]
+        self.heading = _wrap(self.heading + w * self.dt)
+        goal = self.pos + np.stack([ve, u, vn], 1) * self.dt
+        res = self.bridge.step(np.full(self.n, MOVE), self._poses(goal))
+        self._take(res)
+        self.steps += 1
+        self.total_steps += 1
+        self.t += self.dt
+
+        reward = np.zeros(self.n)
+        done = np.zeros(self.n, bool)
+        reached = np.zeros(self.n, bool)
+        crashed = np.zeros(self.n, bool)
+        for i in range(self.n):
+            x, _, z = self.pos[i]
+            wp = self.routes[i][self.wp_idx[i]]
+            dist = math.hypot(wp.north - z, wp.east - x)
+            rew = REWARD["progress"] * (self.prev_dist[i] - dist)
+            if dist < self.patrol_cfg.acceptance_radius:
+                rew += REWARD["waypoint"]
+                reached[i] = True
+                self.wp_idx[i] = (self.wp_idx[i] + 1) % len(self.routes[i])
+                wp = self.routes[i][self.wp_idx[i]]
+                dist = math.hypot(wp.north - z, wp.east - x)
+            self.prev_dist[i] = dist
+            rew += REWARD["altitude"] * abs(wp.alt - self.agl[i])
+            rew += REWARD["smooth"] * float(np.sum((action[i] - self.prev_action[i]) ** 2))
+            rew += REWARD["target"] * res["new_targets"][i]
+            n0, n1, e0, e1 = self.area[i]
+            m = self.out_margin
+            if self.agl[i] < 2.0 or res["collided"][i]:
+                rew += REWARD["crash"]
+                done[i] = crashed[i] = True
+            elif not (n0 - m < z < n1 + m and e0 - m < x < e1 + m):
+                rew += REWARD["out_of_area"]
+                done[i] = crashed[i] = True
+            if self.steps[i] >= self.max_steps:
+                done[i] = True
+            reward[i] = rew
+        self.prev_action = action.copy()
+
+        if self.relight_every and self.total_steps % self.relight_every == 0:
+            self._randomise_world()
+        if done.any():
+            for i in np.nonzero(done)[0]:
+                self._new_episode(i)
+            self._place(done)
+        obs, info = self._observe()
+        info.update(reset=done.copy(), waypoint_reached=reached, failed=crashed,
+                    targets_found=res["new_targets"].copy())
         return obs, reward, done, info
 
-    def close(self):
-        self.env.close()
+    def close(self) -> None:
+        self.bridge.close()
+
+    # ------------------------------------------------------------- internals
+    def _poses(self, xyz: np.ndarray) -> np.ndarray:
+        return np.column_stack([xyz, np.degrees(self.heading) % 360.0])
+
+    def _take(self, res: dict, which: np.ndarray | None = None) -> None:
+        k = slice(None) if which is None else which
+        self.pos[k] = res["pos"][k]
+        self.agl[k] = res["agl"][k]
+        self.images[k] = res["image"][k]
+
+    def _place(self, which: np.ndarray) -> None:
+        """Teleport the drones in ``which`` to their new start (height above the surface)."""
+        from .unity_bridge import HOLD, PLACE_AGL
+
+        modes = np.where(which, PLACE_AGL, HOLD)
+        poses = self._poses(self.pos)
+        poses[which, 1] = self._start_agl[which]
+        res = self.bridge.step(modes, poses)
+        self._take(res, which)
+        for i in np.nonzero(which)[0]:
+            wp = self.routes[i][0]
+            self.prev_dist[i] = math.hypot(wp.north - self.pos[i, 2], wp.east - self.pos[i, 0])
+
+    def _new_episode(self, i: int) -> None:
+        rng = self.rng
+        wn0, wn1, we0, we1 = self.world
+        size_n = min(rng.uniform(*self.area_size), wn1 - wn0)
+        size_e = min(rng.uniform(*self.area_size), we1 - we0)
+        n0 = rng.uniform(wn0, wn1 - size_n)
+        e0 = rng.uniform(we0, we1 - size_e)
+        alt = float(rng.uniform(*self.alt_range))
+        self.area[i] = (n0, n0 + size_n, e0, e0 + size_e)
+        route = lawnmower_route(n0, n0 + size_n, e0, e0 + size_e, alt, self.camera, 0.3)
+        k = int(rng.integers(len(route)))
+        self.routes[i] = route[k:] + route[:k]
+        self._start_agl[i] = max(5.0, alt + float(rng.normal(0, 3)))
+        self.pos[i, 0] = rng.uniform(e0, e0 + size_e)
+        self.pos[i, 2] = rng.uniform(n0, n0 + size_n)
+        self.heading[i] = rng.uniform(-math.pi, math.pi)
+        self.vel[i] = 0
+        self.wp_idx[i] = 0
+        self.steps[i] = 0
+        self.prev_action[i] = 0
+        self.compass_ok[i] = rng.random() > self.compass_dropout
+        self.vel_bias[i] = rng.normal(0, 0.05, 2)
+        self.vel_scale[i] = rng.normal(0, 0.02)
+        self.yaw_bias[i] = math.radians(0.3) * rng.normal()
+        self.wind[i] = rng.normal(0, self.max_wind / 2, 2)
+        self.gain[i] = rng.uniform(0.8, 1.2)
+
+    def _randomise_world(self) -> None:
+        rng = self.rng
+        sun = (rng.uniform(0.4, 1.4), rng.uniform(20, 80), rng.uniform(0, 360))
+        obstacles = None
+        if self.n_obstacles:
+            k = int(rng.integers(self.n_obstacles + 1))
+            wn0, wn1, we0, we1 = self.world
+            obstacles = np.column_stack([rng.uniform(we0, we1, k), rng.uniform(wn0, wn1, k),
+                                         rng.uniform(5, 45, k), rng.uniform(0.5, 2.5, k)])
+        self.bridge.set_environment(sun=sun, obstacles=obstacles)
+
+    def _observe(self):
+        n, rng = self.n, self.rng
+        f, r, u, w = self.vel.T
+        vel = np.column_stack([
+            f * (1 + self.vel_scale) + self.vel_bias[:, 0] + rng.normal(0, 0.10, n),
+            r * (1 + self.vel_scale) + self.vel_bias[:, 1] + rng.normal(0, 0.10, n),
+            u + rng.normal(0, 0.05, n),
+            w + self.yaw_bias + rng.normal(0, math.radians(0.5), n),
+        ])
+        img = self.images.astype(np.float32) * self.gain[:, None, None]
+        if self.image_noise:
+            img += rng.normal(0, self.image_noise, img.shape).astype(np.float32)
+        obs = {
+            "image": np.clip(img, 0, 255).astype(np.uint8), "vel": vel,
+            "alt": self.agl + rng.normal(0, 0.1, n),
+            "compass": _wrap(self.heading + rng.normal(0, math.radians(3), n)),
+            "compass_valid": self.compass_ok.astype(float), "goal_valid": np.ones(n),
+            "prev_action": self.prev_action.copy(),
+        }
+        wps = [self.routes[i][self.wp_idx[i]] for i in range(n)]
+        wn = np.array([wp.north for wp in wps])
+        we = np.array([wp.east for wp in wps])
+        obs["alt_target"] = np.array([wp.alt for wp in wps])
+        en = self.pos[:, 2] + rng.normal(0, self.pos_noise, n)  # noisy position, as the EKF would give
+        ee = self.pos[:, 0] + rng.normal(0, self.pos_noise, n)
+        obs["goal_dir"] = np.arctan2(we - ee, wn - en)
+        obs["goal_dist"] = np.hypot(we - ee, wn - en)
+
+        info = {"expert_action": np.zeros((n, 4)), "ego_target": np.zeros((n, 4)),
+                "privileged": np.zeros((n, PRIVILEGED_DIM))}
+        for i, wp in enumerate(wps):
+            north, east, agl, hd = self.pos[i, 2], self.pos[i, 0], self.agl[i], self.heading[i]
+            nav = NavState(self.t, north, east, agl, hd, np.eye(4))
+            sp = self.follower.compute(nav, wp, self.patrol_cfg.speed)
+            info["expert_action"][i] = np.clip(sp.as_array() / ACTION_SCALE, -1, 1)
+            h = max(agl, 2.0)
+            v = self.vel[i]
+            info["ego_target"][i] = (v[0] / h, v[1] / h, v[2] / h, v[3])
+            info["privileged"][i] = (math.sin(hd), math.cos(hd), (wp.north - north) / 50,
+                                     (wp.east - east) / 50, (wp.alt - agl) / 10, *(v[:3] / 10))
+        return obs, info
 
 
 def make_env(kind: str, **kw):

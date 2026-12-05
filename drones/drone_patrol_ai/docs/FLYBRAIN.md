@@ -121,7 +121,7 @@ from the gyroscope, so vision adds a second, independent estimate.
 The fly brain flies the patrol on its own, and PPO doubled its reward within minutes. It is
 still clearly below the expert. Closing the gap needs longer DAgger (more on-policy
 corrections) and much longer PPO, which are normal amounts of compute on a GPU with
-Unity running many arenas in parallel.
+Unity running many drones in parallel.
 
 **Inside the full onboard system** (`DroneAI(pilot=FlyBrainPilot("checkpoints/ppo.pt"))`,
 90 s patrol, EKF + safety supervisor active): stayed in PATROL the whole time, held
@@ -150,8 +150,11 @@ Each vehicle appears in about 40 frames, so it is flagged many times.
   central complex (steering sign; path integration within 2 % over 100 m), mushroom body
   (seen vs unseen), synthetic stimuli, Python simulator environment, all four training
   stages, integration as `DroneAI(pilot=…)`, novelty detector.
-* **Written but not run here:** Unity scripts and `UnityPatrolEnv` (no Unity in this
-  environment).
+* **Unity backend:** `UnityPatrolEnv` + `flybrain/unity_bridge.py` (Python) and
+  `DroneTrainingBridge.cs` (Unity project `Unity/Musca_BHL2026`). Tested against a Python
+  mock of the Unity side (`sim/unity_mock.py`, `tests/test_unity_bridge.py`), and the C#
+  bridge was compiled and run against the Python trainer with stand-in Unity APIs.
+  It has not been run inside the Unity Editor yet: no Unity in this environment.
 * **Needs more compute than a CPU session:** the training runs here are minutes long and
   only show that each stage learns. Expect thousands of vision iterations (GPU, extent 8–15)
   and a few million PPO steps in Unity for a deployable policy.
