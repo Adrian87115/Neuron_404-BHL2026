@@ -1,0 +1,11 @@
+{
+  "agent_servers": {
+    "DroNet": {
+      "command": "/home/norbert/Projects/Neuron_404-BHL2026/AgentBackend/venv/bin/python",
+      "args": ["/home/norbert/Projects/Neuron_404-BHL2026/AgentBackend/run_dronet.py"],
+      "env": {
+        "DRONET_HOME": "/home/norbert/Projects/Neuron_404-BHL2026/AgentBackend"
+      }
+    }
+  }
+}

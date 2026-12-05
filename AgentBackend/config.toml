@@ -1,0 +1,39 @@
+# DroNet configuration. Paths are relative to DRONET_HOME (defaults to this folder).
+
+llm_base_url = "http://localhost:11434/v1"
+text_model = "qwen3.5:9b"          # tip: "qwen3.5:9b-16k" gives a larger context window
+vision_model = "qwen3.5:9b"
+think = false                      # false = disable the model's "thinking" (much faster)
+temperature = 0.3                  # lower = more reliable tool calls and JSON
+llm_timeout_s = 180
+language = "pl"                    # operator-facing language: "pl" or "en"
+
+photos_dir = "data/photos"         # source images (may contain subfolders)
+kb_dir = "data/kb"                 # knowledge base (markdown) for action plans
+num_drones = 3
+photo_interval_min_s = 10
+photo_interval_max_s = 20
+telemetry_interval_s = 1
+drone_speed_mps = 12
+
+base_lat = 52.2297
+base_lon = 21.0122
+
+background_image = "data/map/background.png"   # optional, stretched over the area box
+merge_radius_m = 50
+min_confidence = 0.6
+mock_llm = false                   # true = fake LLM/VLM for testing without a GPU
+open_map_on_session = true         # open output/map.html in the browser when an IDE session starts
+# Proactive alerts: the agent tells the operator itself (chat + desktop notification) when an incident is new
+# or escalates and has severity >= alert_min_severity, or (alert_on_people) people visible and severity >= 2.
+alert_min_severity = 4
+alert_on_people = true
+desktop_notifications = true
+chat_images = "inline"             # photos in the IDE chat: "inline" (ACP image blocks), "markdown" or "both"
+
+# The drones fly inside this box (Warsaw, around the city centre).
+[area]
+lat_min = 52.2150
+lat_max = 52.2450
+lon_min = 20.9900
+lon_max = 21.0400
