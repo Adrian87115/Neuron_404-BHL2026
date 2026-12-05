@@ -4,7 +4,7 @@ Mock data for the bridge. All content is invented for development and demos.
     python seed_mock.py              write the four files into dropzone/ once
     python seed_mock.py --simulate   write them, then update every 3 seconds
 
-Both commands OVERWRITE the four JSON files in dropzone/.
+Both commands OVERWRITE the four data files and clock.json in dropzone/.
 This script needs only the standard library, and the bridge does not have to be
 running (it picks the files up when it starts).
 """
@@ -30,6 +30,7 @@ MIN_FRESHNESS = 20
 SIGNAL_RECOVERY = 8        # signal regained while reconnecting
 RECONNECTED_AT = 60        # signal level at which a drone is back online
 TRAIL_LIMIT = 20           # replay points kept per drone
+START_SIM_TIME = 60.0      # simulation seconds at the start of the mock run
 
 STAGES = ("BEGIN", "DEPLOY", "ANALYZE", "BRIEF")
 TIE_BREAKER_EVENT = "evt-002"
@@ -132,8 +133,8 @@ def build_events():
     ]
 
 
-def trail_point(coords, note, age_seconds=0):
-    return {"time": round(time.time() - age_seconds, 1), "coords": list(coords), "note": note}
+def trail_point(coords, note, sim_time):
+    return {"time": round(sim_time, 1), "coords": list(coords), "note": note}
 
 
 def make_drone(drone_id, name, coords, status, battery, signal, event_id,
@@ -160,9 +161,9 @@ def build_drones():
         make_drone("drone-3", "Sokol", [52.2474, 21.0462], "RECONNECTING", 54, 18,
                    "evt-003",
                    trail=[
-                       trail_point([52.2480, 21.0452], "Signal weakening", 24),
-                       trail_point([52.2477, 21.0457], "Link lost, recording onboard", 16),
-                       trail_point([52.2474, 21.0462], "Water detected under bridge", 8),
+                       trail_point([52.2480, 21.0452], "Signal weakening", START_SIM_TIME - 24),
+                       trail_point([52.2477, 21.0457], "Link lost, recording onboard", START_SIM_TIME - 16),
+                       trail_point([52.2474, 21.0462], "Water detected under bridge", START_SIM_TIME - 8),
                    ]),
         make_drone("drone-4", "Syrenka", [52.2485, 21.0442], "IDLE", 97, 99,
                    None, found=["evt-001"]),
@@ -239,6 +240,11 @@ def write_json(channel, data):
     return False
 
 
+def write_clock(sim_time):
+    """Tell the bridge the simulation time. Write this BEFORE the data files."""
+    return write_json("clock", {"sim_timestamp": round(sim_time, 1)})
+
+
 def write_channels(world, channels):
     results = [write_json(channel, world[channel]) for channel in channels]
     return all(results)
@@ -305,7 +311,7 @@ def update_scanning(drone, event):
         log.info("%s confirmed %s", drone["name"], event["id"])
 
 
-def update_reconnecting(drone):
+def update_reconnecting(drone, sim_time):
     drone["coords"] = jitter(drone["coords"], 0.0001)
     drone["signal_pct"] = clamp(drone["signal_pct"] + SIGNAL_RECOVERY, 0, 100)
 
@@ -316,18 +322,18 @@ def update_reconnecting(drone):
     else:
         note = "Offline, recording onboard"
 
-    drone["offline_replay_trail"].append(trail_point(drone["coords"], note))
+    drone["offline_replay_trail"].append(trail_point(drone["coords"], note, sim_time))
     del drone["offline_replay_trail"][:-TRAIL_LIMIT]
 
 
-def update_drones(world):
+def update_drones(world, sim_time):
     events = {event["id"]: event for event in world["events"]}
 
     for drone in world["drones"]:
         status = drone["status"]
 
         if status == "RECONNECTING":
-            update_reconnecting(drone)
+            update_reconnecting(drone, sim_time)
             continue
 
         drone["signal_pct"] = clamp(drone["signal_pct"] + random.randint(-3, 3), 70, 99)
@@ -383,9 +389,9 @@ def update_ai_stream(world, tick_number):
     ai["pending_tie_breaker"] = build_tie_breaker() if still_open else None
 
 
-def tick(world, tick_number):
+def tick(world, tick_number, sim_time):
     """Advance the world by one step. Changes `world` in place."""
-    update_drones(world)
+    update_drones(world, sim_time)
     age_events(world)
     update_ai_stream(world, tick_number)
 
@@ -401,17 +407,21 @@ def simulate(world, interval, max_ticks=None):
     while max_ticks is None or tick_number < max_ticks:
         time.sleep(interval)
         tick_number += 1
+        # Keeps rising even when the scenario restarts, so replay stays in order.
+        sim_time = START_SIM_TIME + tick_number * interval
 
         if all_confirmed(world):
             log.info("All incidents confirmed, restarting the scenario")
             world = build_world()
         else:
-            tick(world, tick_number)
+            tick(world, tick_number, sim_time)
 
+        write_clock(sim_time)
         write_channels(world, ("events", "drones", "ai_stream"))
         log.info(
-            "tick %-4d %-7s | %s",
+            "tick %-4d t=%-7.1f %-7s | %s",
             tick_number,
+            sim_time,
             world["ai_stream"]["pipeline_stage"],
             "  ".join(f"{d['name']}:{d['status']}" for d in world["drones"]),
         )
@@ -440,7 +450,7 @@ def main():
     )
 
     world = build_world()
-    if not write_channels(world, world.keys()):
+    if not (write_clock(START_SIM_TIME) and write_channels(world, world.keys())):
         return 1
     log.info("Wrote %d events and %d drones to %s",
              len(world["events"]), len(world["drones"]), DROPZONE)

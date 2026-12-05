@@ -152,6 +152,30 @@ def run_checks(base, dropzone):
     check("CORS allows any origin", info.get("access-control-allow-origin") == "*")
 
 
+def run_clock_checks(base, dropzone):
+    # Earlier checks posted events at simulation times 10 and then 20.
+    _, data, _ = call(base, "GET", "/api/history/ai_stream")
+    check("a dropped file takes the shared simulation time",
+          data["snapshots"][0]["sim_timestamp"] == 10)
+
+    (dropzone / "clock.json").write_text('{"sim_timestamp": 30}', encoding="utf-8")
+    (dropzone / "drones.json").write_text("[]", encoding="utf-8")
+    time.sleep(2.5)
+    _, data, _ = call(base, "GET", "/api/history/drones")
+    check("clock.json sets the time of dropped data",
+          data["count"] == 1 and data["snapshots"][0]["sim_timestamp"] == 30)
+
+    _, saved, _ = call(base, "POST", "/api/ingest/resources?sim_timestamp=5", {})
+    _, state, _ = call(base, "GET", "/api/state")
+    check("an older message keeps its time without rewinding the clock",
+          saved["sim_timestamp"] == 5 and state["sim_time"] == 30)
+
+    status, _, _ = call(base, "POST", "/api/clock", {"sim_timestamp": 40})
+    on_disk = json.loads((dropzone / "clock.json").read_text(encoding="utf-8"))
+    check("POST /api/clock sets and saves the clock",
+          status == 200 and on_disk == {"sim_timestamp": 40})
+
+
 def run_seeder_checks(base, work):
     seeder = [sys.executable, "seed_mock.py"]
     subprocess.run(seeder, cwd=work, check=True, timeout=30)
@@ -167,6 +191,9 @@ def run_seeder_checks(base, work):
     time.sleep(2.5)
     _, after, _ = call(base, "GET", "/api/history/drones?limit=500")
     check("simulation updates show up in history", after["count"] >= before["count"] + 3)
+
+    _, state, _ = call(base, "GET", "/api/state")
+    check("the simulator drives the simulation clock", state["sim_time"] == 64.5)
 
 
 def main():
@@ -184,6 +211,7 @@ def main():
                 print("FAIL  the server did not start (see the messages above)")
                 return 1
             run_checks(base, work / "dropzone")
+            run_clock_checks(base, work / "dropzone")
             run_seeder_checks(base, work)
         finally:
             server.terminate()

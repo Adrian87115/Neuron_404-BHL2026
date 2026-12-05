@@ -7,6 +7,8 @@ Data comes in two ways, and both end up in the same SQLite database:
                                                                 +--> SQLite --> dashboard
     Unity / agent  --- file drop --->  dropzone/*.json  --------+
 
+Every snapshot is placed on the SIMULATION timeline (see Step 2).
+
 Run from the bridge/ folder:
     python main.py
 Then open:
@@ -45,6 +47,7 @@ log = logging.getLogger("bridge")
 DROPZONE = Path(__file__).resolve().parent / "dropzone"
 POLL_SECONDS = 1.0
 MAX_ROWS = 500  # upper limit for one history or actions request
+CLOCK_FILE_NAME = "clock.json"  # in the dropzone: {"sim_timestamp": 123.4}
 
 # The expected top-level JSON type of each channel.
 EXPECTED_TYPE = {
@@ -81,10 +84,11 @@ def parse_payload(channel, raw):
 
 
 # ===========================================================================
-# Step 2: Keeping dropzone files and the database in step
+# Step 2: Shared state and safe file writing
 # ===========================================================================
 
 # One lock for all ingestion, so a POST and the watcher never interleave.
+# Every function that says "caller holds the lock" relies on it.
 _ingest_lock = threading.Lock()
 
 # channel -> the file content we have already handled.
@@ -92,20 +96,15 @@ _ingest_lock = threading.Lock()
 _last_seen = {}
 
 
-def _file_for(channel):
-    return DROPZONE / f"{channel}.json"
-
-
-def _write_dropzone_file(channel, payload):
+def _atomic_write(target, payload):
     """
-    Mirror a payload to disk. Returns True on success.
+    Write a payload as JSON. Returns the bytes written, or None on failure.
 
     Writes to a temporary file first and then renames it over the target, so a
-    reader never sees a half-written file. Caller must hold _ingest_lock.
+    reader never sees a half-written file.
     """
     data = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-    target = _file_for(channel)
-    temp = DROPZONE / f"{channel}.json.tmp"
+    temp = target.with_name(target.name + ".tmp")
     error = None
 
     # Windows refuses the rename while another program has the target open,
@@ -114,14 +113,134 @@ def _write_dropzone_file(channel, payload):
         try:
             temp.write_bytes(data)
             os.replace(temp, target)
-            _last_seen[channel] = data  # our own write: do not ingest it again
-            return True
+            return data
         except OSError as exc:
             error = exc
             time.sleep(0.1)
 
     log.warning("Could not update %s: %s", target.name, error)
-    return False
+    return None
+
+
+# ===========================================================================
+# Step 3: Simulation clock
+#
+# The timeline uses simulation time only, never laptop time, so that replay
+# order stays correct. One clock is shared by all channels, because not every
+# message can carry its own time (events and drones are plain arrays).
+#
+# Which time does a snapshot get?
+#   1. ?sim_timestamp= on the POST
+#   2. else a "sim_timestamp" field in the payload
+#   3. else the shared clock
+#   4. else 0, if no simulation time has been received yet
+#
+# What moves the shared clock?
+#   clock.json or POST /api/clock   set it to exactly that value
+#   a time from rule 1 or 2         moves it forward only, so a slow AI answer
+#                                   about an older moment cannot rewind it
+# ===========================================================================
+
+_sim_time = None    # latest known simulation time, None until one arrives
+_clock_seen = None  # content of clock.json already handled
+
+
+def as_sim_time(value):
+    """Return value as a float if it is a usable time, otherwise None."""
+    # bool is a subclass of int in Python, so exclude it explicitly.
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def _use_clock(value):
+    """Change the shared clock in memory. Caller holds the lock."""
+    global _sim_time
+    if _sim_time is not None and value < _sim_time:
+        log.warning(
+            "[clock] simulation time went back (%s -> %s). For a new run, reset "
+            "the data so that old history does not overlap (see README).",
+            _sim_time, value,
+        )
+    _sim_time = value
+
+
+def _refresh_clock():
+    """Read clock.json if it changed. Caller holds the lock."""
+    global _clock_seen
+    try:
+        raw = (DROPZONE / CLOCK_FILE_NAME).read_bytes()
+    except OSError:
+        return  # missing or busy: keep the value we have
+
+    if raw == _clock_seen:
+        return
+    _clock_seen = raw
+
+    try:
+        value = as_sim_time(json.loads(raw.decode("utf-8-sig"))["sim_timestamp"])
+    except (ValueError, KeyError, TypeError, OverflowError):
+        value = None
+
+    if value is None:
+        log.warning('[clock] ignored clock.json, expected {"sim_timestamp": number}')
+        return
+    _use_clock(value)
+
+
+def _set_clock(value):
+    """Set the clock and save it, so it survives a restart. Caller holds the lock."""
+    global _clock_seen
+    _use_clock(value)
+    data = _atomic_write(DROPZONE / CLOCK_FILE_NAME, {"sim_timestamp": value})
+    if data is not None:
+        _clock_seen = data
+    return data is not None
+
+
+def _save_snapshot(channel, payload, explicit_time=None):
+    """Stamp a payload with simulation time and store it. Caller holds the lock."""
+    _refresh_clock()  # pick up a clock.json written just before this data
+
+    own_time = explicit_time
+    if own_time is None and isinstance(payload, dict):
+        own_time = as_sim_time(payload.get("sim_timestamp"))
+
+    if own_time is not None:
+        stamp = own_time
+    else:
+        stamp = _sim_time if _sim_time is not None else 0.0
+
+    result = db.save_channel(channel, payload, stamp)
+
+    if own_time is not None and (_sim_time is None or own_time > _sim_time):
+        _set_clock(own_time)
+    return result
+
+
+def set_clock_from_http(value):
+    with _ingest_lock:
+        _refresh_clock()
+        synced = _set_clock(value)
+    log.info("[clock] set to %s over HTTP", value)
+    return {"sim_time": value, "file_synced": synced}
+
+
+# ===========================================================================
+# Step 4: Keeping dropzone files and the database in step
+# ===========================================================================
+
+def _file_for(channel):
+    return DROPZONE / f"{channel}.json"
+
+
+def _write_dropzone_file(channel, payload):
+    """Mirror a payload to disk. Returns True on success. Caller holds the lock."""
+    data = _atomic_write(_file_for(channel), payload)
+    if data is None:
+        return False
+    _last_seen[channel] = data  # our own write: do not ingest it again
+    return True
 
 
 def ingest_from_http(channel, raw, sim_timestamp=None):
@@ -130,7 +249,7 @@ def ingest_from_http(channel, raw, sim_timestamp=None):
 
     with _ingest_lock:
         # Database first: if the payload cannot be stored, the file stays as is.
-        result = db.save_channel(channel, payload, sim_timestamp)
+        result = _save_snapshot(channel, payload, sim_timestamp)
         result["file_synced"] = _write_dropzone_file(channel, payload)
 
     log.info("[http] %-9s saved as snapshot #%s", channel, result["snapshot_id"])
@@ -167,7 +286,7 @@ def check_file(channel):
                     _last_seen[channel] = raw
                     return
 
-            result = db.save_channel(channel, payload)
+            result = _save_snapshot(channel, payload)
         except ValueError as exc:
             log.warning("[file] ignored %s (last good state kept): %s", path.name, exc)
             _last_seen[channel] = raw  # warn once, retry when the file changes
@@ -180,7 +299,13 @@ def check_file(channel):
 
 
 def scan_dropzone():
-    """Check all four files. A failure in one does not stop the others."""
+    """Check the clock and all four files. One failure does not stop the others."""
+    try:
+        with _ingest_lock:
+            _refresh_clock()  # also updates the clock when no data has changed
+    except Exception:
+        log.exception("[clock] unexpected error")
+
     for channel in db.CHANNELS:
         try:
             check_file(channel)
@@ -197,7 +322,7 @@ async def watch_dropzone():
 
 
 # ===========================================================================
-# Step 3: Application setup
+# Step 5: Application setup
 # ===========================================================================
 
 @asynccontextmanager
@@ -245,7 +370,7 @@ def require_channel(channel):
 
 
 # ===========================================================================
-# Step 4: Ingestion endpoint
+# Step 6: Ingestion endpoints
 # ===========================================================================
 
 @app.post("/api/ingest/{channel}")
@@ -263,15 +388,26 @@ async def ingest(channel: str, request: Request, sim_timestamp: float | None = N
         raise HTTPException(400, f"Invalid payload: {exc}")
 
 
+class ClockUpdate(BaseModel):
+    sim_timestamp: float
+
+
+@app.post("/api/clock")
+def update_clock(update: ClockUpdate):
+    if not math.isfinite(update.sim_timestamp):
+        raise HTTPException(400, "sim_timestamp must be a finite number")
+    return set_clock_from_http(update.sim_timestamp)
+
+
 # ===========================================================================
-# Step 5: Read and query endpoints
+# Step 7: Read and query endpoints
 #
 # These use plain "def", so FastAPI runs them in a thread pool.
 # ===========================================================================
 
 @app.get("/api/state")
 def read_state():
-    return {**db.get_all_latest(), "server_time": time.time()}
+    return {**db.get_all_latest(), "sim_time": _sim_time, "server_time": time.time()}
 
 
 @app.get("/api/state/{channel}")
@@ -344,7 +480,7 @@ def query_events(
 
 
 # ===========================================================================
-# Step 6: Operator actions (dashboard -> Unity / agent)
+# Step 8: Operator actions (dashboard -> Unity / agent)
 # ===========================================================================
 
 class ActionRequest(BaseModel):
@@ -387,7 +523,7 @@ def close_action(action_id: int, update: StatusUpdate):
 
 
 # ===========================================================================
-# Step 7: Command-line start
+# Step 9: Command-line start
 # ===========================================================================
 
 def main():

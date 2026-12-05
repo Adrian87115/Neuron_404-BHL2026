@@ -111,25 +111,6 @@ def _to_json(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
-def _pick_sim_timestamp(payload, explicit, fallback):
-    """
-    Choose the timeline position of a snapshot, in this order:
-      1. the value passed in by the caller
-      2. a numeric "sim_timestamp" field in the payload (objects only)
-      3. the current wall-clock time
-    """
-    if explicit is not None:
-        return float(explicit)
-
-    if isinstance(payload, dict):
-        value = payload.get("sim_timestamp")
-        # bool is a subclass of int in Python, so exclude it explicitly.
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return float(value)
-
-    return fallback
-
-
 def _action_from_row(row):
     return {
         "id": row["id"],
@@ -145,18 +126,21 @@ def _action_from_row(row):
 # Channel state and history
 # ---------------------------------------------------------------------------
 
-def save_channel(channel, payload, sim_timestamp=None):
+def save_channel(channel, payload, sim_timestamp=0.0):
     """
     Store a new version of a channel.
 
     Updates latest_state and appends to snapshots in ONE transaction, so the
     two tables can never disagree.
+
+    sim_timestamp is the position on the simulation timeline (chosen by the
+    caller). The laptop's wall-clock time is stored separately as recorded_at.
     """
     _check_channel(channel)
 
     now = time.time()
     payload_json = _to_json(payload)
-    sim_ts = _pick_sim_timestamp(payload, sim_timestamp, fallback=now)
+    sim_ts = float(sim_timestamp)
 
     with connect() as conn:
         conn.execute(
