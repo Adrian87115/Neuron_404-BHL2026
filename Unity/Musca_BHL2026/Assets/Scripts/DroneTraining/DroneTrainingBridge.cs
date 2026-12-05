@@ -12,6 +12,12 @@
 // and press Play. Python creates the drones it needs. While Python is not
 // connected you can fly one drone with the keyboard to check the scene and camera.
 //
+// Finds: every training drone carries a Searcher, a kinematic Rigidbody and a collider.
+// When it enters an EventObject's trigger volume (EventObject.OnTriggerEnter), the Searcher
+// fetches the object's hdjpeg; this bridge then renders six HD views around the object
+// (every 60 degrees) and sends the hdjpeg plus the six JPEGs to Python with the step reply.
+// Physics runs in lockstep with Python (Physics.Simulate once per step) while connected.
+//
 // Protocol: see flybrain/unity_bridge.py (keep PROTOCOL_VERSION in sync).
 // Frames: +x = east, +z = north, +y = up; yaw = heading clockwise from north.
 // Built player command line: -bridgePort 5150 -bridgeHost 127.0.0.1
@@ -32,7 +38,7 @@ using Stopwatch = System.Diagnostics.Stopwatch;
 [DisallowMultipleComponent]
 public class DroneTrainingBridge : MonoBehaviour
 {
-    public const int ProtocolVersion = 1;
+    public const int ProtocolVersion = 2;
     const int ModeMove = 0, ModePlaceAgl = 1, ModePlace = 2, ModeHold = 3;
     const int StateBytes = 24;   // float x, y, z, agl, int collided, int newTargets
 
@@ -62,6 +68,17 @@ public class DroneTrainingBridge : MonoBehaviour
     [Tooltip("Render all drone cameras into one texture and read it back once per step (faster). Turn off if images look wrong.")]
     public bool atlasReadback = true;
 
+    [Header("Finds (EventObject -> Searcher -> Python)")]
+    [Tooltip("Give every name-matched target without an EventObject one (with no hdjpeg), so drones can find it.")]
+    public bool addEventObjectsToTargets = true;
+    [Tooltip("Smallest distance of the six orbit renders from the object's centre (m).")]
+    public float captureMinDistance = 8f;
+    [Tooltip("Height angle of the orbit renders above the horizon (deg).")]
+    public float captureElevationDeg = 30f;
+    public float captureFieldOfView = 50f;
+    [Tooltip("Seconds the last find's renders stay on screen.")]
+    public float showFindSeconds = 8f;
+
     [Header("Viewing")]
     public bool showCameraPreview = true;
     public bool followWithMainCamera = true;
@@ -74,8 +91,32 @@ public class DroneTrainingBridge : MonoBehaviour
     {
         public Transform t;
         public Camera cam;
+        public int index;
         public bool collided;
         public readonly HashSet<int> seen = new HashSet<int>();
+        public readonly HashSet<EventObject> found = new HashSet<EventObject>();
+    }
+
+    class Find
+    {
+        public int agent;
+        public string meta;
+        public byte[] hdjpeg;
+        public List<byte[]> renders;
+    }
+
+    [Serializable]
+    class FindMeta
+    {
+        public int agent;
+        public long step;
+        public string @object;
+        public string hdjpeg_name;
+        public float[] object_position;
+        public float[] drone_position;
+        public float[] angles_deg;
+        public float[] distances;
+        public int width, height;
     }
 
     [Serializable]
@@ -87,6 +128,11 @@ public class DroneTrainingBridge : MonoBehaviour
         public int height = 96;
         public float fov_v_deg = 55.4f;
         public float collision_radius = 0.4f;
+        public float dt = 0.05f;                    // physics step per control step (lockstep triggers)
+        public bool capture = true;                 // render + send finds
+        public int capture_width = 1920;
+        public int capture_height = 1080;
+        public int jpeg_quality = 92;
     }
 
     [Serializable]
@@ -146,6 +192,19 @@ public class DroneTrainingBridge : MonoBehaviour
     float rateTime, stepsPerSecond;
     string status = "";
 
+    readonly List<Find> pendingFinds = new List<Find>();
+    readonly Dictionary<Texture2D, byte[]> hdjpegCache = new Dictionary<Texture2D, byte[]>();
+    Camera captureCam;
+    RenderTexture captureRT;
+    Texture2D captureTex;
+    Find lastFind;
+    bool lastFindDirty;
+    readonly List<Texture2D> lastFindTextures = new List<Texture2D>();
+    string lastFindLabel = "";
+    float lastFindTime = -100f;
+    SimulationMode simulationMode0;
+    bool lockstep;
+
     // -------------------------------------------------------------- lifecycle
     void Awake()
     {
@@ -183,6 +242,7 @@ public class DroneTrainingBridge : MonoBehaviour
 
     void LateUpdate()
     {
+        if (lastFindDirty) ShowFind(lastFind);
         if (previewDirty && previewTex != null)
         {
             previewTex.SetPixels32(previewPixels);
@@ -208,12 +268,26 @@ public class DroneTrainingBridge : MonoBehaviour
             GUI.DrawTexture(new Rect(10, 28, 256, 192), previewTex, ScaleMode.ScaleToFit, false);
             GUI.Label(new Rect(10, 222, 400, 22), $"drone {Mathf.Clamp(followAgent, 0, drones.Count - 1)} camera (what the brain sees)");
         }
+        if (lastFindTextures.Count > 0 && Time.unscaledTime - lastFindTime < showFindSeconds)
+        {
+            float y = Screen.height - 130f, x = 10f;
+            GUI.Label(new Rect(x, y - 22f, 900f, 22f), lastFindLabel);
+            foreach (Texture2D t in lastFindTextures)
+            {
+                if (t == null) continue;
+                float wdt = 120f * t.width / Mathf.Max(1, t.height);
+                GUI.DrawTexture(new Rect(x, y, wdt, 120f), t, ScaleMode.ScaleToFit, false);
+                x += wdt + 4f;
+            }
+        }
     }
 
     void OnDestroy()
     {
         CloseSocket();
+        EndLockstep();
         if (atlas != null) atlas.Release();
+        if (captureRT != null) captureRT.Release();
     }
 
     // ------------------------------------------------------------- world setup
@@ -260,6 +334,19 @@ public class DroneTrainingBridge : MonoBehaviour
         worldBounds = any ? b : new Bounds(Vector3.zero, new Vector3(200f, 20f, 200f));
 
         var targetRoots = CollectTargets();
+        if (addEventObjectsToTargets)
+        {
+            int added = 0;
+            foreach (Transform t in targetRoots)
+                if (t.GetComponentInParent<EventObject>() == null && t.GetComponentInChildren<EventObject>() == null)
+                {
+                    t.gameObject.AddComponent<EventObject>();   // no hdjpeg: finds still send the renders
+                    added++;
+                }
+            if (added > 0)
+                Debug.Log($"[DroneTrainingBridge] added EventObject to {added} targets without one " +
+                          "(add EventObject to their prefabs to attach an hdjpeg)");
+        }
         if (addMeshColliders)
         {
             int added = 0, skipped = 0;
@@ -343,6 +430,7 @@ public class DroneTrainingBridge : MonoBehaviour
             stream.WriteTimeout = 60000;
             reader = new BinaryReader(stream);
             DestroyDrones();
+            BeginLockstep();
             QualitySettings.vSyncCount = 0;
             stepsServed = stepsAtLastRate = 0;
             Debug.Log($"[DroneTrainingBridge] connected to Python at {host}:{port}");
@@ -432,8 +520,10 @@ public class DroneTrainingBridge : MonoBehaviour
     {
         Debug.Log($"[DroneTrainingBridge] disconnected: {reason}");
         CloseSocket();
+        EndLockstep();
         DestroyDrones();
         ClearObstacles();
+        pendingFinds.Clear();
         if (sun) { sun.intensity = sunIntensity0; sun.transform.rotation = sunRotation0; }
         nextConnectTime = Time.unscaledTime + 1f;
         if (quitOnDisconnect)
@@ -465,6 +555,9 @@ public class DroneTrainingBridge : MonoBehaviour
             throw new InvalidDataException($"Python speaks protocol {c.protocol}, this scene {ProtocolVersion}; update the scripts");
         if (c.n_agents < 1 || c.n_agents > 256) throw new InvalidDataException($"n_agents {c.n_agents} out of range 1..256");
         if (c.width < 8 || c.height < 8 || c.width > 1024 || c.height > 1024) throw new InvalidDataException("bad image size");
+        if (c.capture_width < 16 || c.capture_height < 16 || c.capture_width > 8192 || c.capture_height > 8192)
+            throw new InvalidDataException("bad capture size");
+        if (c.dt <= 0f || c.dt > 1f) throw new InvalidDataException("bad dt");
         cfg = c;
         DestroyDrones();
         CreateRenderTargets(c.n_agents);
@@ -535,6 +628,8 @@ public class DroneTrainingBridge : MonoBehaviour
                 drones[i].collided = Apply(drones[i], mode, p, yaw);
             }
         }
+        pendingFinds.Clear();
+        if (lockstep) Physics.Simulate(cfg.dt);   // trigger callbacks (EventObject.OnTriggerEnter) run here
         int w = cfg.width, h = cfg.height;
         BeginMessage('O');
         outWriter.Write(n); outWriter.Write(h); outWriter.Write(w);
@@ -549,6 +644,17 @@ public class DroneTrainingBridge : MonoBehaviour
         }
         RenderAll();
         outWriter.Write(gray, 0, n * w * h);
+        outWriter.Write(pendingFinds.Count);
+        foreach (Find f in pendingFinds)
+        {
+            byte[] meta = Encoding.UTF8.GetBytes(f.meta);
+            outWriter.Write(f.agent);
+            outWriter.Write(meta.Length); outWriter.Write(meta);
+            outWriter.Write(f.hdjpeg.Length); outWriter.Write(f.hdjpeg);
+            outWriter.Write(f.renders.Count);
+            foreach (byte[] r in f.renders) { outWriter.Write(r.Length); outWriter.Write(r); }
+        }
+        pendingFinds.Clear();
         EndMessage();
         stepsServed++;
     }
@@ -580,10 +686,12 @@ public class DroneTrainingBridge : MonoBehaviour
             case ModePlaceAgl:
                 d.t.SetPositionAndRotation(new Vector3(target.x, SurfaceHeight(target.x, target.z) + target.y, target.z), rot);
                 d.seen.Clear();
+                d.found.Clear();
                 break;
             case ModePlace:
                 d.t.SetPositionAndRotation(target, rot);
                 d.seen.Clear();
+                d.found.Clear();
                 break;
             case ModeHold:
                 break;
@@ -675,7 +783,18 @@ public class DroneTrainingBridge : MonoBehaviour
                             1f / atlasCols, 1f / atlasRows);
         cam.aspect = cfg.width / (float)cfg.height;
 
-        var d = new Drone { t = root.transform, cam = cam };
+        // Searcher + kinematic body + collider: lets EventObject triggers find this drone.
+        // Layer droneLayer keeps the collider out of the bridge's own raycasts and sweeps.
+        var body = root.AddComponent<SphereCollider>();
+        body.radius = cfg.collision_radius;
+        var rb = root.AddComponent<Rigidbody>();
+        rb.isKinematic = true;
+        rb.useGravity = false;
+        Searcher searcher = root.AddComponent<Searcher>();
+        searcher.logFetches = false;
+
+        var d = new Drone { t = root.transform, cam = cam, index = index };
+        searcher.OnEventObjectEntered += (eventObj, tex) => OnFound(d, eventObj, tex);
         drones.Add(d);
         return d;
     }
@@ -736,7 +855,12 @@ public class DroneTrainingBridge : MonoBehaviour
 
     void DestroyDrones()
     {
-        foreach (Drone d in drones) if (d.t != null) Destroy(d.t.gameObject);
+        foreach (Drone d in drones)
+        {
+            if (d.t == null) continue;
+            d.t.gameObject.SetActive(false);   // out of the physics scene now (no stray triggers); Destroy at frame end
+            Destroy(d.t.gameObject);
+        }
         drones.Clear();
     }
 
@@ -749,6 +873,180 @@ public class DroneTrainingBridge : MonoBehaviour
             Destroy(g);
         }
         obstacles.Clear();
+    }
+
+    // ------------------------------------------------------------------- finds
+    void BeginLockstep()
+    {
+        if (lockstep) return;
+        simulationMode0 = Physics.simulationMode;
+        Physics.simulationMode = SimulationMode.Script;   // physics advances once per Python step
+        lockstep = true;
+    }
+
+    void EndLockstep()
+    {
+        if (!lockstep) return;
+        Physics.simulationMode = simulationMode0;
+        lockstep = false;
+    }
+
+    void OnFound(Drone d, EventObject eventObj, Texture2D tex)
+    {
+        if (eventObj == null || !drones.Contains(d) || !d.found.Add(eventObj)) return;   // once per episode
+        bool connected = client != null;
+        if (connected && !cfg.capture) return;
+        Find f = Capture(d, eventObj, tex);
+        if (connected) pendingFinds.Add(f);
+        else Debug.Log($"[DroneTrainingBridge] drone {d.index} found {eventObj.name} " +
+                       $"(hdjpeg {(tex != null ? tex.name : "none")}, {f.renders.Count} renders; sent to Python when connected)");
+        if (showCameraPreview && (!connected || d.index == Mathf.Clamp(followAgent, 0, drones.Count - 1) || lastFind == null))
+        {
+            lastFind = f;
+            lastFindDirty = true;
+        }
+    }
+
+    Find Capture(Drone d, EventObject eventObj, Texture2D tex)
+    {
+        Bounds b = ObjectBounds(eventObj);
+        Vector3 c = b.center;
+        float radius = Mathf.Max(captureMinDistance, b.extents.magnitude * 2.5f);
+        float e = captureElevationDeg * Mathf.Deg2Rad;
+        EnsureCaptureCamera();
+
+        var renders = new List<byte[]>();
+        var angles = new float[6];
+        var distances = new float[6];
+        for (int k = 0; k < 6; k++)
+        {
+            float a = k * 60f;                       // bearing of the camera from the object, clockwise from north
+            float ar = a * Mathf.Deg2Rad;
+            var dir = new Vector3(Mathf.Sin(ar) * Mathf.Cos(e), Mathf.Sin(e), Mathf.Cos(ar) * Mathf.Cos(e));
+            float dist = radius;
+            if (Physics.Raycast(c, dir, out RaycastHit hit, radius, queryMask, QueryTriggerInteraction.Ignore))
+                dist = Mathf.Max(1.5f, hit.distance - 0.5f);    // move in front of walls in the way
+            Vector3 pos = c + dir * dist;
+            captureCam.transform.SetPositionAndRotation(pos, Quaternion.LookRotation(c - pos, Vector3.up));
+            renders.Add(RenderJpeg());
+            angles[k] = a;
+            distances[k] = dist;
+        }
+
+        Vector3 op = eventObj.transform.position, dp = d.t.position;
+        var meta = new FindMeta
+        {
+            agent = d.index,
+            step = stepsServed,
+            @object = eventObj.name,
+            hdjpeg_name = tex != null ? tex.name : "",
+            object_position = new[] { op.x, op.y, op.z },
+            drone_position = new[] { dp.x, dp.y, dp.z },
+            angles_deg = angles,
+            distances = distances,
+            width = cfg.capture_width,
+            height = cfg.capture_height,
+        };
+        return new Find { agent = d.index, meta = JsonUtility.ToJson(meta), hdjpeg = HdJpegBytes(tex), renders = renders };
+    }
+
+    static Bounds ObjectBounds(EventObject eventObj)
+    {
+        bool any = false;
+        var b = new Bounds(eventObj.transform.position, Vector3.one * 2f);
+        foreach (Renderer r in eventObj.GetComponentsInChildren<Renderer>())
+        {
+            if (r is ParticleSystemRenderer) continue;
+            if (!any) { b = r.bounds; any = true; } else b.Encapsulate(r.bounds);
+        }
+        return b;
+    }
+
+    void EnsureCaptureCamera()
+    {
+        int w = cfg.capture_width, h = cfg.capture_height;
+        if (captureCam == null)
+        {
+            var go = new GameObject("FindCaptureCamera");
+            go.layer = droneLayer;
+            captureCam = go.AddComponent<Camera>();
+            captureCam.enabled = false;
+            captureCam.nearClipPlane = 0.1f;
+            captureCam.farClipPlane = 3000f;
+            captureCam.cullingMask = ~(1 << droneLayer);
+        }
+        captureCam.fieldOfView = captureFieldOfView;
+        if (captureRT == null || captureRT.width != w || captureRT.height != h)
+        {
+            if (captureRT != null) { captureRT.Release(); Destroy(captureRT); }
+            if (captureTex != null) Destroy(captureTex);
+            captureRT = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB) { name = "FindCapture" };
+            captureRT.Create();
+            captureTex = new Texture2D(w, h, TextureFormat.RGB24, false);
+        }
+        captureCam.targetTexture = captureRT;
+        captureCam.aspect = w / (float)h;
+    }
+
+    byte[] RenderJpeg()
+    {
+        captureCam.Render();
+        RenderTexture previous = RenderTexture.active;
+        RenderTexture.active = captureRT;
+        captureTex.ReadPixels(new Rect(0, 0, captureRT.width, captureRT.height), 0, 0, false);
+        RenderTexture.active = previous;
+        return captureTex.EncodeToJPG(Mathf.Clamp(cfg.jpeg_quality, 1, 100));
+    }
+
+    // The EventObject's hdjpeg as JPEG bytes: the original file in the Editor if it is a JPEG,
+    // otherwise a GPU copy re-encoded at quality 95 (works for any texture, readable or not).
+    byte[] HdJpegBytes(Texture2D tex)
+    {
+        if (tex == null) return new byte[0];
+        if (hdjpegCache.TryGetValue(tex, out byte[] cached)) return cached;
+        byte[] bytes = null;
+#if UNITY_EDITOR
+        string path = UnityEditor.AssetDatabase.GetAssetPath(tex);
+        string ext = string.IsNullOrEmpty(path) ? "" : Path.GetExtension(path).ToLowerInvariant();
+        if ((ext == ".jpg" || ext == ".jpeg") && File.Exists(path)) bytes = File.ReadAllBytes(path);
+#endif
+        if (bytes == null)
+        {
+            RenderTexture rt = RenderTexture.GetTemporary(tex.width, tex.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            Graphics.Blit(tex, rt);
+            RenderTexture previous = RenderTexture.active;
+            RenderTexture.active = rt;
+            var copy = new Texture2D(tex.width, tex.height, TextureFormat.RGB24, false);
+            copy.ReadPixels(new Rect(0, 0, tex.width, tex.height), 0, 0, false);
+            RenderTexture.active = previous;
+            RenderTexture.ReleaseTemporary(rt);
+            bytes = copy.EncodeToJPG(95);
+            Destroy(copy);
+        }
+        hdjpegCache[tex] = bytes;
+        return bytes;
+    }
+
+    void ShowFind(Find f)
+    {
+        lastFindDirty = false;
+        foreach (Texture2D t in lastFindTextures) if (t != null) Destroy(t);
+        lastFindTextures.Clear();
+        if (f == null) return;
+        var all = new List<byte[]>();
+        if (f.hdjpeg.Length > 0) all.Add(f.hdjpeg);
+        all.AddRange(f.renders);
+        foreach (byte[] jpg in all)
+        {
+            var t = new Texture2D(2, 2, TextureFormat.RGB24, false);
+            if (t.LoadImage(jpg)) lastFindTextures.Add(t); else Destroy(t);
+        }
+        var meta = new FindMeta();
+        JsonUtility.FromJsonOverwrite(f.meta, meta);
+        lastFindLabel = $"drone {f.agent} found {meta.@object}: " +
+                        (f.hdjpeg.Length > 0 ? $"hdjpeg '{meta.hdjpeg_name}' + " : "no hdjpeg attached, ") +
+                        "renders every 60 deg";
+        lastFindTime = Time.unscaledTime;
     }
 
     // ------------------------------------------------------- keyboard (idle)

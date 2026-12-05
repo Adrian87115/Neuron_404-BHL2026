@@ -32,7 +32,12 @@ def test_protocol_roundtrip():
     st = np.zeros(2, STATE_DTYPE)
     st[0] = (1, 2, 3, 4, 1, 2)
     img = np.arange(2 * 4 * 5, dtype=np.uint8).reshape(2, 4, 5)
-    out = unpack_obs(pack_obs(st, img))
+    find = {"agent": 1, "meta": {"object": "CarCrash (3)", "angles_deg": [0, 60, 120, 180, 240, 300]},
+            "hdjpeg": b"\xff\xd8hd\xff\xd9", "renders": [bytes([k]) * (k + 1) for k in range(6)]}
+    out = unpack_obs(pack_obs(st, img, [find, {**find, "hdjpeg": b""}]))
+    assert len(out["finds"]) == 2 and out["finds"][0]["object"] == "CarCrash (3)"
+    assert out["finds"][0]["hdjpeg"] == find["hdjpeg"] and out["finds"][0]["renders"] == find["renders"]
+    assert out["finds"][1]["hdjpeg"] is None
     assert out["collided"].tolist() == [True, False] and out["new_targets"].tolist() == [2, 0]
     assert np.allclose(out["pos"][0], [1, 2, 3]) and out["agl"][0] == 4 and (out["image"] == img).all()
 
@@ -126,3 +131,42 @@ def _short(fn, **fixed):
     def wrapped(env, brain, iters, **kw):
         return fn(env, brain, iters, **{**fixed, **kw})
     return wrapped
+
+
+def test_finds_through_env(tmp_path):
+    env, mock = make(n=2, building=None, targets=[(0.0, 0.0), (50.0, 50.0)], capture_dir=str(tmp_path))
+    try:
+        env.reset()
+        env._new_episode(0), env._new_episode(1)
+        env.pos[:, [0, 2]] = [[0.0, 0.0], [50.0, 50.0]]          # start right above the targets
+        env._start_agl[:] = [25.0, 30.0]
+        env._place(np.ones(2, bool))
+        obs, reward, done, info = env.step(np.zeros((2, 4)))
+        finds = info["finds"]
+        assert sorted(f["agent"] for f in finds) == [0, 1]
+        by_agent = {f["agent"]: f for f in finds}
+        assert by_agent[0]["hdjpeg"] is not None and by_agent[1]["hdjpeg"] is None
+        for f in finds:
+            assert len(f["renders"]) == 6 and f["meta"]["angles_deg"] == [0, 60, 120, 180, 240, 300]
+            folder = tmp_path / f["path"].split("/")[-1]
+            names = sorted(p.name for p in folder.iterdir())
+            assert [n for n in names if n.startswith("render_")] == [f"render_{a:03d}deg.jpg" for a in range(0, 360, 60)]
+            assert ("hdjpeg.jpg" in names) == (f["agent"] == 0) and "meta.json" in names
+        obs, reward, done, info = env.step(np.zeros((2, 4)))
+        assert info["finds"] == []                               # once per episode
+    finally:
+        env.close()
+    assert mock.error is None
+
+
+def test_no_captures_sends_no_finds():
+    env, mock = make(n=1, building=None, targets=[(0.0, 0.0)], capture=False)
+    try:
+        env.reset()
+        env.pos[0, [0, 2]] = 0.0
+        env._start_agl[0] = 25.0
+        env._place(np.ones(1, bool))
+        obs, reward, done, info = env.step(np.zeros((1, 4)))
+        assert info["finds"] == []
+    finally:
+        env.close()

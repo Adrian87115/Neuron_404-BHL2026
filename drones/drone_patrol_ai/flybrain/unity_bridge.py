@@ -16,10 +16,13 @@ Python -> Unity                          Unity -> Python
   'E' + JSON environment (sun, obstacles)  'K' + JSON ack
   'S' + int32 n + n x AGENT_CMD            'O' + int32 n, h, w + n x AGENT_STATE
                                                  + n*h*w uint8 greyscale images
+                                                 + int32 k + k x FIND
   'Q' (close)                              'X' + UTF-8 error text (any time)
 
 AGENT_CMD   = int32 mode, float32 x, y, z, yaw_deg     (Unity world frame)
 AGENT_STATE = float32 x, y, z, agl, int32 collided, int32 new_targets
+FIND        = int32 agent, int32 len + JSON metadata, int32 len + hdjpeg bytes (0 = none attached),
+              int32 m + m x (int32 len + JPEG bytes)    (m = 6 renders, every 60 deg)
 
 mode: 0 MOVE      sweep the drone from its pose to (x, y, z); stop at the first hit
       1 PLACE_AGL teleport to (x, z), y = surface height under it + y (episode start)
@@ -28,6 +31,12 @@ mode: 0 MOVE      sweep the drone from its pose to (x, y, z); stop at the first 
 
 Frames: Unity +x = east, +z = north, +y = up; yaw_deg = heading clockwise from north.
 Images: row 0 = top of the picture = the drone's nose, column 0 = its left side.
+
+Finds: when a drone enters an EventObject's trigger volume (EventObject.OnTriggerEnter in
+Unity), its Searcher fetches the object's ``hdjpeg`` texture and Unity renders six HD JPEG
+views around the object (camera bearings 0, 60, ..., 300 deg clockwise from north, looking
+at it). They arrive with the reply to the step in which the drone entered the volume
+(Unity runs one physics step per control step). Each drone reports an object once per episode.
 """
 from __future__ import annotations
 
@@ -41,7 +50,7 @@ import time
 
 import numpy as np
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 DEFAULT_PORT = 5150
 
 MOVE, PLACE_AGL, PLACE, HOLD = 0, 1, 2, 3
@@ -96,9 +105,42 @@ def unpack_step(body: bytes) -> tuple[np.ndarray, np.ndarray]:
     return rec["mode"].astype(int), np.stack([rec["x"], rec["y"], rec["z"], rec["yaw"]], 1).astype(np.float64)
 
 
-def pack_obs(states: np.ndarray, images: np.ndarray) -> bytes:
+def pack_obs(states: np.ndarray, images: np.ndarray, finds: list[dict] = ()) -> bytes:
     n, h, w = images.shape
-    return struct.pack("<iii", n, h, w) + states.astype(STATE_DTYPE).tobytes() + images.astype(np.uint8).tobytes()
+    out = [struct.pack("<iii", n, h, w), states.astype(STATE_DTYPE).tobytes(), images.astype(np.uint8).tobytes(),
+           struct.pack("<i", len(finds))]
+    for f in finds:
+        meta = json.dumps(f["meta"]).encode()
+        hd = f.get("hdjpeg") or b""
+        out += [struct.pack("<ii", f["agent"], len(meta)), meta, struct.pack("<i", len(hd)), hd,
+                struct.pack("<i", len(f["renders"]))]
+        out += [struct.pack("<i", len(r)) + r for r in f["renders"]]
+    return b"".join(out)
+
+
+def _unpack_finds(body: bytes, off: int) -> list[dict]:
+    def i32():
+        nonlocal off
+        (v,) = struct.unpack_from("<i", body, off)
+        off += 4
+        return v
+
+    def blob():
+        nonlocal off
+        k = i32()
+        b = body[off:off + k]
+        off += k
+        return b
+
+    finds = []
+    for _ in range(i32()):
+        agent = i32()
+        meta = _json_loads(blob())
+        hd = blob()
+        renders = [blob() for _ in range(i32())]
+        finds.append({"agent": agent, "meta": meta, "object": meta.get("object") or "",
+                      "hdjpeg": hd or None, "renders": renders})
+    return finds
 
 
 def unpack_obs(body: bytes) -> dict:
@@ -107,7 +149,9 @@ def unpack_obs(body: bytes) -> dict:
     st = np.frombuffer(body, STATE_DTYPE, count=n, offset=off)
     off += n * STATE.size
     img = np.frombuffer(body, np.uint8, count=n * h * w, offset=off).reshape(n, h, w)
+    off += n * h * w
     return {
+        "finds": _unpack_finds(body, off),
         "pos": np.stack([st["x"], st["y"], st["z"]], 1).astype(np.float64),
         "agl": st["agl"].astype(np.float64),
         "collided": st["collided"] != 0,
@@ -128,7 +172,9 @@ class UnityBridge:
 
     def __init__(self, file_name: str | None = None, port: int = DEFAULT_PORT, n_agents: int = 8,
                  width: int = 128, height: int = 96, fov_v_deg: float = 55.4,
-                 collision_radius: float = 0.4, connect_timeout_s: float | None = None,
+                 collision_radius: float = 0.4, dt: float = 0.05, capture: bool = True,
+                 capture_size: tuple[int, int] = (1920, 1080), jpeg_quality: int = 92,
+                 connect_timeout_s: float | None = None,
                  step_timeout_s: float = 120.0, host: str = "127.0.0.1", xvfb: bool = False,
                  player_args: tuple[str, ...] = (), log_file: str | None = None, verbose: bool = True):
         self.port, self.n = port, n_agents
@@ -164,7 +210,8 @@ class UnityBridge:
         self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.sock.settimeout(step_timeout_s)
         cfg = dict(protocol=PROTOCOL_VERSION, n_agents=n_agents, width=width, height=height,
-                   fov_v_deg=fov_v_deg, collision_radius=collision_radius)
+                   fov_v_deg=fov_v_deg, collision_radius=collision_radius, dt=dt, capture=capture,
+                   capture_width=capture_size[0], capture_height=capture_size[1], jpeg_quality=jpeg_quality)
         self.info = self._request(b"C", json.dumps(cfg).encode(), b"I", json=True)
         if self.info.get("protocol") != PROTOCOL_VERSION:
             raise UnityError(f"protocol mismatch: Unity speaks {self.info.get('protocol')}, "
@@ -215,7 +262,8 @@ class UnityBridge:
 
     def step(self, modes, poses) -> dict:
         """modes (n,) int, poses (n, 4) = x, y, z, yaw_deg -> dict pos (n,3), agl (n,),
-        collided (n,) bool, new_targets (n,) int, image (n, h, w) uint8."""
+        collided (n,) bool, new_targets (n,) int, image (n, h, w) uint8,
+        finds: list of {agent, object, meta, hdjpeg (bytes or None), renders [6 x bytes]}."""
         modes = np.asarray(modes, int)
         poses = np.asarray(poses, float)
         if modes.shape != (self.n,) or poses.shape != (self.n, 4):
@@ -236,6 +284,24 @@ class UnityBridge:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
             self.proc = None
+
+
+def save_find(find: dict, directory: str, index: int) -> str:
+    """Write one find as ``<directory>/<index>_drone<agent>_<object>/`` with hdjpeg.jpg (if the
+    object has one), render_000deg.jpg ... render_300deg.jpg and meta.json. Returns the folder."""
+    safe = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in find["object"]) or "object"
+    folder = os.path.join(directory, f"{index:05d}_drone{find['agent']}_{safe}")
+    os.makedirs(folder, exist_ok=True)
+    if find["hdjpeg"]:
+        with open(os.path.join(folder, "hdjpeg.jpg"), "wb") as fh:
+            fh.write(find["hdjpeg"])
+    angles = find["meta"].get("angles_deg") or [60 * k for k in range(len(find["renders"]))]
+    for a, jpg in zip(angles, find["renders"]):
+        with open(os.path.join(folder, f"render_{int(round(a)):03d}deg.jpg"), "wb") as fh:
+            fh.write(jpg)
+    with open(os.path.join(folder, "meta.json"), "w") as fh:
+        json.dump(find["meta"], fh, indent=1)
+    return folder
 
 
 def _json_loads(b: bytes) -> dict:

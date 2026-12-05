@@ -18,6 +18,8 @@ Both return, per step, batched numpy arrays:
                  privileged (N,P)     - true state, for the critic only
                  reset (N,) bool      - env was reset at this step (clear brain state)
                  waypoint_reached, failed (N,) bool; targets_found (N,) int (Unity only)
+                 finds  list (Unity only): drone entered an EventObject's trigger -> its
+                        hdjpeg + 6 renders around the object (see unity_bridge.py)
 
 The brain only ever receives ``obs``; ``info`` is used by the training losses.
 """
@@ -212,6 +214,10 @@ class UnityPatrolEnv:
     Patrol areas are placed inside the scene's bounds (reported by Unity, inset by
     ``area_inset``), so the drones stay over the modelled city. ``alt`` in the
     observations, the expert and the reward is height above ground level (AGL).
+
+    Finds: when a drone flies into an EventObject's trigger volume, Unity sends that object's
+    hdjpeg and six renders around it; they are in ``info["finds"]`` and, with ``capture_dir``,
+    written to disk (``unity_bridge.save_find``). ``capture=False`` makes Unity skip them.
     """
 
     TAU = np.array([0.5, 0.5, 0.4, 0.25])  # flight-controller response, as sim/simulator.py
@@ -222,7 +228,8 @@ class UnityPatrolEnv:
                  area_size: tuple[float, float] = (40.0, 120.0), area_inset: float = 20.0,
                  out_margin: float = 20.0, compass_dropout: float = 0.2, gps_like_noise_m: float = 1.0,
                  max_wind: float = 2.0, obstacles: int = 0, relight_every: int = 1200,
-                 image_noise: float = 2.0, bridge=None, **bridge_kw):
+                 image_noise: float = 2.0, capture: bool = True, capture_dir: str | None = None,
+                 bridge=None, **bridge_kw):
         from .unity_bridge import DEFAULT_PORT, UnityBridge
 
         self.n = n_envs
@@ -234,7 +241,8 @@ class UnityPatrolEnv:
         fov_v = math.degrees(2 * math.atan(math.tan(math.radians(c.hfov_deg) / 2) * c.height_px / c.width_px))
         if bridge is None:
             bridge = UnityBridge(file_name, port=(port or DEFAULT_PORT) + worker_id, n_agents=n_envs,
-                                 width=c.width_px, height=c.height_px, fov_v_deg=fov_v, **bridge_kw)
+                                 width=c.width_px, height=c.height_px, fov_v_deg=fov_v, dt=self.dt,
+                                 capture=capture, **bridge_kw)
         self.bridge = bridge
         self.limits = LimitsConfig()
         self.patrol_cfg = PatrolConfig(acceptance_radius=4.0)
@@ -268,6 +276,9 @@ class UnityPatrolEnv:
         self._start_agl = np.zeros(n)
         self.total_steps = 0
         self.t = 0.0
+        self.capture_dir = capture_dir
+        self.finds_total = 0
+        self._finds: list[dict] = []
 
     # ------------------------------------------------------------------ api
     def reset(self) -> tuple[dict, dict]:
@@ -277,6 +288,7 @@ class UnityPatrolEnv:
         self._place(np.ones(self.n, bool))
         obs, info = self._observe()
         info["reset"] = np.ones(self.n, bool)
+        info["finds"] = self._pop_finds()
         return obs, info
 
     def step(self, action: np.ndarray):
@@ -338,7 +350,7 @@ class UnityPatrolEnv:
             self._place(done)
         obs, info = self._observe()
         info.update(reset=done.copy(), waypoint_reached=reached, failed=crashed,
-                    targets_found=res["new_targets"].copy())
+                    targets_found=res["new_targets"].copy(), finds=self._pop_finds())
         return obs, reward, done, info
 
     def close(self) -> None:
@@ -349,10 +361,21 @@ class UnityPatrolEnv:
         return np.column_stack([xyz, np.degrees(self.heading) % 360.0])
 
     def _take(self, res: dict, which: np.ndarray | None = None) -> None:
+        self._finds.extend(res.get("finds", []))  # from every drone, whichever ones moved
         k = slice(None) if which is None else which
         self.pos[k] = res["pos"][k]
         self.agl[k] = res["agl"][k]
         self.images[k] = res["image"][k]
+
+    def _pop_finds(self) -> list[dict]:
+        from .unity_bridge import save_find
+
+        finds, self._finds = self._finds, []
+        for f in finds:
+            if self.capture_dir:
+                f["path"] = save_find(f, self.capture_dir, self.finds_total)
+            self.finds_total += 1
+        return finds
 
     def _place(self, which: np.ndarray) -> None:
         """Teleport the drones in ``which`` to their new start (height above the surface)."""

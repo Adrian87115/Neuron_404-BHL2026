@@ -374,7 +374,7 @@ def watch(env, brain: FlyBrain, steps: int | None = None, log=print) -> dict:
     obs, info = env.reset()
     o = to_torch(obs)
     state = fresh_state(brain, o)
-    t, rew, wps, fails, found = 0, 0.0, 0, 0, 0
+    t, rew, wps, fails, found, n_finds = 0, 0.0, 0, 0, 0, 0
     try:
         while steps is None or t < steps:
             with torch.no_grad():
@@ -388,13 +388,18 @@ def watch(env, brain: FlyBrain, steps: int | None = None, log=print) -> dict:
             wps += int(info.get("waypoint_reached", np.zeros(1)).sum())
             fails += int(info.get("failed", np.zeros(1)).sum())
             found += int(info.get("targets_found", np.zeros(1)).sum())
+            for f in info.get("finds", []):
+                n_finds += 1
+                log(f"[watch] drone {f['agent']} found {f['object']}: "
+                    + (f"hdjpeg {len(f['hdjpeg']) // 1024} KB, " if f["hdjpeg"] else "no hdjpeg attached, ")
+                    + f"{len(f['renders'])} renders" + (f" -> {f['path']}" if f.get("path") else ""))
             if t % 200 == 0:
                 log(f"[watch] {t * env.dt:.0f} s: reward/step {rew / t:+.3f} waypoints {wps} "
                     f"failures {fails} targets seen {found}")
     except KeyboardInterrupt:
         pass
     return {"steps": t, "reward_per_step": rew / max(t, 1), "waypoints": wps, "failures": fails,
-            "targets_seen": found}
+            "targets_seen": found, "finds": n_finds}
 
 
 # ----------------------------------------------------------- evaluation
@@ -435,6 +440,10 @@ def main(argv=None):
                     help="Unity: up to this many random poles (5-45 m tall) in the scene, e.g. 15 for PPO")
     ap.add_argument("--n-envs", type=int, default=8, help="parallel drones (Unity: drones flying in the scene)")
     ap.add_argument("--steps", type=int, default=None, help="evaluate / watch: number of control steps")
+    ap.add_argument("--capture-dir", default=None,
+                    help="Unity: save finds (hdjpeg + 6 renders per found EventObject) here; watch defaults to ./captures")
+    ap.add_argument("--no-captures", action="store_true",
+                    help="Unity: do not render/send finds (faster training)")
     ap.add_argument("--iters", type=int, default=None)
     ap.add_argument("--extent", type=int, default=6)
     ap.add_argument("--init", default=None, help="checkpoint to start from")
@@ -459,8 +468,10 @@ def main(argv=None):
     if a.env == "pysim":
         env = make_env("pysim", n_envs=a.n_envs, seed=a.seed)
     else:
+        capture_dir = a.capture_dir or ("captures" if a.stage == "watch" else None)
         env = make_env("unity", file_name=a.unity_exe, n_envs=a.n_envs, port=a.unity_port, seed=a.seed,
-                       obstacles=a.obstacles, xvfb=a.xvfb, log_file=a.unity_log)
+                       obstacles=a.obstacles, xvfb=a.xvfb, log_file=a.unity_log,
+                       capture=not a.no_captures, capture_dir=None if a.no_captures else capture_dir)
     try:
         if a.stage == "evaluate":
             steps = a.steps or 600

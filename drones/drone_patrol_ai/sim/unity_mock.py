@@ -9,7 +9,10 @@ Python side without Unity:
     python -m flybrain.train imitate --env unity --iters 2
 
 It is a test double, not a renderer: buildings and obstacles affect height above
-ground and collisions, but only the ground texture is drawn.
+ground and collisions, but only the ground texture is drawn. Targets act like
+EventObjects with an upright trigger column of ``detect_radius``: a drone inside it
+"finds" the target once per episode, and the reply carries placeholder JPEG bytes for
+the hdjpeg and the six renders (real JPEGs come from Unity).
 """
 from __future__ import annotations
 
@@ -30,13 +33,16 @@ from sim.simulator import GroundTexture
 class MockUnity:
     def __init__(self, port: int, host: str = "127.0.0.1", bounds=(-150.0, 150.0, -120.0, 120.0),
                  ground_y: float = 3.0, building=(10.0, 30.0, 10.0, 40.0, 12.0),
-                 targets=((0.0, 0.0), (40.0, -30.0), (-60.0, 50.0)), seed: int = 0):
+                 targets=((0.0, 0.0), (40.0, -30.0), (-60.0, 50.0)), seed: int = 0,
+                 detect_radius: float = 8.0, hdjpeg_targets=(0,)):
         self.addr = (host, port)
         self.bounds = bounds
         self.ground_y = ground_y
         self.static_boxes = [building] if building else []  # (x0, x1, z0, z1, top above ground)
         self.obstacles: list[tuple[float, float, float, float, float]] = []
         self.targets = np.array(targets, float).reshape(-1, 2)
+        self.detect_radius = detect_radius
+        self.hdjpeg_targets = set(hdjpeg_targets)  # targets with an hdjpeg attached
         self.texture = GroundTexture(seed=seed)
         self.sun = 1.0
         self.n = 0
@@ -95,6 +101,9 @@ class MockUnity:
         self.pos = np.tile([cx, self.ground_y + 30.0, cz], (self.n, 1))
         self.yaw = np.zeros(self.n)
         self.seen = [set() for _ in range(self.n)]
+        self.found = [set() for _ in range(self.n)]
+        self.capture = cfg.get("capture", True)
+        self.capture_size = (cfg.get("capture_width", 1920), cfg.get("capture_height", 1080))
         x0, x1, z0, z1 = self.bounds
         return {"protocol": PROTOCOL_VERSION, "unity_version": "mock", "scene": "mock",
                 "bounds": [x0, x1, z0, z1, self.ground_y - 1, self.ground_y + 20],
@@ -118,14 +127,17 @@ class MockUnity:
             raise ValueError(f"step for {len(modes)} agents, configured {self.n}")
         states = np.zeros(self.n, STATE_DTYPE)
         images = np.zeros((self.n, self.h, self.w), np.uint8)
+        finds = []
         for i, (m, (x, y, z, yaw)) in enumerate(zip(modes, poses)):
             collided = False
             if m == PLACE_AGL:
                 self.pos[i] = (x, self.surface(x, z) + y, z)
                 self.seen[i] = set()
+                self.found[i] = set()
             elif m == PLACE:
                 self.pos[i] = (x, y, z)
                 self.seen[i] = set()
+                self.found[i] = set()
             elif m == MOVE:
                 p0, p1 = self.pos[i].copy(), np.array([x, y, z])
                 for k in range(1, 9):  # coarse sweep
@@ -144,7 +156,27 @@ class MockUnity:
             self.seen[i].update(new)
             states[i] = (p[0], p[1], p[2], p[1] - self.surface(p[0], p[2]), int(collided), len(new))
             images[i] = self.render(p, self.yaw[i])
-        return pack_obs(states, images)
+            inside = np.hypot(self.targets[:, 0] - p[0], self.targets[:, 1] - p[2]) < self.detect_radius
+            for j in np.nonzero(inside)[0]:
+                if j in self.found[i]:
+                    continue
+                self.found[i].add(j)
+                if self.capture:
+                    finds.append(self.make_find(i, int(j)))
+        return pack_obs(states, images, finds)
+
+    def make_find(self, agent: int, j: int) -> dict:
+        jpeg = lambda tag: b"\xff\xd8" + tag.encode() + b"\xff\xd9"  # noqa: E731  placeholder JPEG
+        tx, tz = self.targets[j]
+        p = self.pos[agent]
+        name = f"Target {j}"
+        return {"agent": agent,
+                "meta": {"agent": agent, "object": name, "hdjpeg_name": f"hd_{j}" if j in self.hdjpeg_targets else "",
+                         "object_position": [tx, self.ground_y, tz], "drone_position": p.tolist(),
+                         "angles_deg": [60.0 * k for k in range(6)], "distances": [8.0] * 6,
+                         "width": self.capture_size[0], "height": self.capture_size[1]},
+                "hdjpeg": jpeg(f"hd_{j}") if j in self.hdjpeg_targets else b"",
+                "renders": [jpeg(f"{name} {60 * k}deg") for k in range(6)]}
 
     # ------------------------------------------------------------ server
     def serve_forever(self, retry_s: float = 0.2, give_up_s: float = 60.0) -> None:

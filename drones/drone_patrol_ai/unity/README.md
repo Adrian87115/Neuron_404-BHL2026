@@ -53,7 +53,7 @@ follows drone 0. The remaining stages work the same way:
 python -m flybrain.train imitate  --env unity --init checkpoints/vision_unity.pt  --iters 60   --out checkpoints/imitate_unity.pt
 python -m flybrain.train ppo      --env unity --init checkpoints/imitate_unity.pt --iters 2000 --obstacles 15 --out checkpoints/ppo_unity.pt
 python -m flybrain.train evaluate --env unity --init checkpoints/ppo_unity.pt
-python -m flybrain.train watch    --env unity --init checkpoints/ppo_unity.pt      # just fly; Ctrl+C stops
+python -m flybrain.train watch    --env unity --init checkpoints/ppo_unity.pt      # just fly; finds -> ./captures
 ```
 
 Stage 0 (`vision-synthetic`) needs no simulator. The existing `checkpoints/*.pt` were
@@ -90,14 +90,49 @@ Every 1200 steps, for the whole scene: sun intensity and direction, and with `--
 up to N random poles 5–45 m tall (taller than the patrol height, so the brain must learn to
 avoid them; the expert does not).
 
-## 5. Search targets
+## 5. Search targets and finds (hdjpeg + renders sent to Python)
 
-Every object whose name starts with `CarCrash`, `Human`, `Banana Man`, `male` or `Emergency`,
-plus every `EventObject`, is a search target. The list is `targetNamePrefixes` on the bridge.
-Each step, Unity reports targets that entered a drone's camera view for the first time in that
-episode. `info["targets_found"]` carries them, and `watch` prints the total. They earn
-no reward by default; set `REWARD["target"]` in `flybrain/envs.py` (e.g. `1.0`) to train
-a searcher.
+**Targets.** Every object whose name starts with `CarCrash`, `Human`, `Banana Man`, `male`
+or `Emergency`, plus every `EventObject`, is a search target (`targetNamePrefixes` on the
+bridge). Targets without an `EventObject` get one at start-up (`addEventObjectsToTargets`).
+That one has no hdjpeg, so add `EventObject` to the prefabs (`CarCrash (2)`, `Human`, ...) and
+assign their **Hdjpeg** texture to have real pictures sent.
+
+**Finding.** Each `EventObject` adds an upright trigger column, 8 m radius and 60 m tall
+(`detectionRadius`, `detectionHeight`), so drones flying over it at patrol height enter it.
+Every training drone carries a `Searcher`, a kinematic `Rigidbody` and a small collider.
+When a drone enters the column:
+
+1. `EventObject.OnTriggerEnter` (this replaces the old `Searcher.OnCollisionEnter`) calls
+   `Searcher.Fetch`. The Searcher fetches the object's `hdjpeg` and raises its events
+   (`OnEventObjectEntered`, `OnHdJpegFetched`).
+2. `DroneTrainingBridge` renders **six HD views around the object, every 60°**: camera
+   bearings 0, 60, …, 300° clockwise from north, 30° above the horizon, at least 8 m away
+   (moved closer if a wall is in the way), looking at the object's centre. Each is encoded as
+   JPEG. Size and quality are 1920×1080 at quality 92 by default (`capture_size`, `jpeg_quality`
+   in `UnityBridge`).
+3. The hdjpeg comes as JPEG bytes: in the Editor the original `.jpg`/`.jpeg` file unchanged,
+   otherwise a re-encoded copy at quality 95. The hdjpeg and the six renders go to Python with
+   the reply to the same step.
+
+While connected, physics runs in lockstep with Python (`Physics.Simulate` once per control
+step), so the trigger fires in the step that caused it. Each drone reports an object once per
+episode. A new episode that starts inside the same column reports it only after the drone
+leaves and re-enters, as with any `OnTriggerEnter`.
+
+**In Python**, finds arrive in `info["finds"]`, one dict per find:
+`{agent, object, meta, hdjpeg (bytes, or None if none attached), renders: [6 x JPEG bytes]}`.
+`meta` holds the positions, angles, distances and image size. With `--capture-dir DIR` (or the
+`capture_dir` argument of `UnityPatrolEnv`), each find is saved as
+`DIR/<n>_drone<k>_<object>/hdjpeg.jpg, render_000deg.jpg … render_300deg.jpg, meta.json`.
+`watch` saves to `./captures` by default and prints each find. Rendering six HD images
+takes a moment, so for long training runs pass `--no-captures`, which makes Unity skip finds.
+Without Python (keyboard mode), finds are logged in the Console. In both modes the last
+find's images show along the bottom of the Game view.
+
+The camera-based target count is separate (`info["targets_found"]`: targets newly inside the
+drone's camera view). It earns no reward by default; set `REWARD["target"]` in
+`flybrain/envs.py` (e.g. `1.0`) to train a searcher.
 
 ## 6. Settings that must match
 
@@ -107,7 +142,7 @@ a searcher.
 | camera vertical FOV (sent by Python) | `BrainConfig.crop_fov_deg` = FOV of the 96×96 centre crop | 55.4° |
 | image size (sent by Python) | `CameraConfig(128, 96)` | 128 × 96 grey |
 | step period | `UnityPatrolEnv.dt` = `BrainConfig.frame_dt` | 0.05 s (Python integrates the motion, so Unity's time step plays no part) |
-| `ProtocolVersion` | `flybrain/unity_bridge.py: PROTOCOL_VERSION` | 1 (a test checks these constants) |
+| `ProtocolVersion` | `flybrain/unity_bridge.py: PROTOCOL_VERSION` | 2 (a test checks these constants) |
 
 ## 7. Testing without Unity
 
@@ -126,6 +161,9 @@ python -m pytest -q tests/test_unity_bridge.py
 * **Every episode ends in a crash right away, or the height reads 500 m**: the city has no
   colliders. Check the import setting *Generate Colliders* on `narutowicza_textured.fbx`.
   In a build, meshes without *Read/Write* cannot get runtime colliders (the Console says so).
+* **No finds**: the object needs an `EventObject` (added automatically to name-matched
+  targets) and the drone must fly within `detectionRadius` of it. Check that `--no-captures`
+  is not set.
 * **Camera preview black or garbled**: untick *Atlas Readback* on the bridge (renders and
   reads each drone separately).
 * **The Editor stops serving when unfocused**: *Project Settings → Player → Run In
