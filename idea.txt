@@ -1,0 +1,27 @@
+Centralny dispatcher I analityk:
+- model lokalny, który w oparciu o dane pozyskane z zewnętrznych dronów dobiera odpowiednie procedury i alokuje służby do zadań
+- dane zewnętrzne pochodzą z dwóch typów autonomicznych jednostek: powietrzne i podziemne. Oba typy w oparciu o lokalne modele decydują dokąd zmierząć
+- jednostki powietrzne monitorują sytuację na ziemi z powietrza. autonomiczne drony szukają "interesujących zdarzeń"
+- jednostki podziemne szukają poszkodowanych w gruzowiskach
+- jednostka centralna analizuje informacje i wysyła wojsko i policję do koordynacji sytuacji na ziemi, I inne służby ratunkowe do ratowania poszkodowanych w gruzach
+
+
+
+
+
+The available data for pdiddy:
+- camera
+- forward velocity
+- lateral velocity
+- vertical velocity
+- yaw rate (rotation of camera)
+
+Commands of operator:
+- forward/back
+- left/right
+- up/down
+- command direction (1) or self fly (0)
+
+Output:
+- image
+- readings of accelerometer and oscilloscope to establish location

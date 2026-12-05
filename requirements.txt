@@ -1,0 +1,9 @@
+numpy>=1.24
+# optional: JPEG encoding of downlinked images (falls back to built-in PNG encoder)
+pillow>=10
+# fly-brain controller
+torch>=2.2
+# Unity training backend (version must match the Unity ML-Agents package)
+# mlagents-envs
+# tests
+pytest>=7
