@@ -9,9 +9,9 @@ writes telemetry. It also decides when each drone takes a photo with its camera.
 - Unity also says which search targets (car crash, person, ...) were really in the picture. That ground truth is
   never shown to the model; it only scores the model's answers (vision_eval).
 
-Georeference: the Unity scene has none, so the centre of its bounds is pinned to
-cfg.world_origin_lat / world_origin_lon; the drone area (cfg.area) and the base become the scene's bounds and
-launch pad once the scene is connected.
+Georeference: cfg.georef[scene] places a scene on the real map (anchor point, scale, heading). A scene without
+one has its bounds' centre pinned to cfg.world_origin_lat / world_origin_lon at 1:1, north = +z. The drone area
+(cfg.area) and the base become the scene's bounds and launch pad once the scene is connected.
 """
 
 from __future__ import annotations
@@ -52,18 +52,32 @@ RESTART_DELAY_S = 3.0
 
 
 class Georef:
-    """Unity metres (x east, z north) <-> lat/lon around a fixed origin (equirectangular, fine at city scale)."""
+    """Unity metres (x, z) <-> lat/lon (equirectangular, fine at city scale). Unity point (x0, z0) lies at
+    (lat0, lon0); one Unity metre is `scale` real metres and Unity +z points to compass heading `heading_deg`
+    (+x is 90 degrees clockwise from it, as seen from above)."""
 
-    def __init__(self, lat0: float, lon0: float, east0: float = 0.0, north0: float = 0.0):
-        self.lat0, self.lon0, self.east0, self.north0 = lat0, lon0, east0, north0   # (east0, north0) -> (lat0, lon0)
+    def __init__(self, lat0: float, lon0: float, x0: float = 0.0, z0: float = 0.0, scale: float = 1.0,
+                 heading_deg: float = 0.0):
+        self.lat0, self.lon0, self.x0, self.z0, self.scale = lat0, lon0, x0, z0, scale
         self.m_lon = M_PER_DEG_LAT * math.cos(math.radians(lat0))
+        h = math.radians(heading_deg)
+        self.cos, self.sin = math.cos(h), math.sin(h)
 
-    def latlon(self, east: float, north: float) -> tuple[float, float]:
-        return self.lat0 + (north - self.north0) / M_PER_DEG_LAT, self.lon0 + (east - self.east0) / self.m_lon
+    def latlon(self, x: float, z: float) -> tuple[float, float]:
+        dx, dz = (x - self.x0) * self.scale, (z - self.z0) * self.scale
+        east, north = dx * self.cos + dz * self.sin, dz * self.cos - dx * self.sin
+        return self.lat0 + north / M_PER_DEG_LAT, self.lon0 + east / self.m_lon
 
     def metres(self, lat: float, lon: float) -> tuple[float, float]:
-        """-> (east, north)"""
-        return (lon - self.lon0) * self.m_lon + self.east0, (lat - self.lat0) * M_PER_DEG_LAT + self.north0
+        """-> Unity (x, z)"""
+        east, north = (lon - self.lon0) * self.m_lon, (lat - self.lat0) * M_PER_DEG_LAT
+        return (self.x0 + (east * self.cos - north * self.sin) / self.scale,
+                self.z0 + (east * self.sin + north * self.cos) / self.scale)
+
+    def box(self, x0: float, x1: float, z0: float, z1: float) -> tuple[float, float, float, float]:
+        """Unity box -> (lat_min, lat_max, lon_min, lon_max) around its corners."""
+        pts = [self.latlon(x, z) for x in (x0, x1) for z in (z0, z1)]
+        return min(p[0] for p in pts), max(p[0] for p in pts), min(p[1] for p in pts), max(p[1] for p in pts)
 
 
 @dataclass
@@ -111,6 +125,7 @@ class Fleet(AreaMixin):
         self._pos_m: dict[int, tuple[float, float]] = {}
         self.photos_ok = True
         self.truth: dict[int, list[str]] = {}             # photo id -> search targets really in the picture
+        self.rejected: dict[int, list[str]] = {}          # photo id -> targets in view that did not count (debugging)
         self.eval = {"tp": 0, "fp": 0, "fn": 0, "tn": 0}
 
     # ------------------------------------------------------------------ lifecycle
@@ -244,10 +259,13 @@ class Fleet(AreaMixin):
         self._requested.clear()
         self._last_shot.clear()
         x0, x1, z0, z1 = msg["bounds"][:4]
-        # the scene's centre lies at world_origin_lat/lon (the model is often far from Unity's x = z = 0)
-        self.geo = Georef(self.cfg.world_origin_lat, self.cfg.world_origin_lon, (x0 + x1) / 2, (z0 + z1) / 2)
-        lat_min, lon_min = self.geo.latlon(x0, z0)
-        lat_max, lon_max = self.geo.latlon(x1, z1)
+        g = self.cfg.georef.get(self.scene or "")
+        if g:
+            self.geo = Georef(g.lat, g.lon, g.x, g.z, g.scale, g.heading_deg)
+        else:   # the scene's centre lies at world_origin_lat/lon (the model is often far from Unity's x = z = 0)
+            self.geo = Georef(self.cfg.world_origin_lat, self.cfg.world_origin_lon, (x0 + x1) / 2, (z0 + z1) / 2)
+        self.cfg.map_scale = self.geo.scale
+        lat_min, lat_max, lon_min, lon_max = self.geo.box(x0, x1, z0, z1)
         self.cfg.area = Area(lat_min=round(lat_min, 6), lat_max=round(lat_max, 6),
                              lon_min=round(lon_min, 6), lon_max=round(lon_max, 6))
         pads = msg.get("pads") or [[0.0, 0.0]]
@@ -398,6 +416,8 @@ class Fleet(AreaMixin):
             "INSERT INTO photos(drone_id, ts, lat, lon, path, source) VALUES (?,?,?,?,?,?)",
             (d.id, iso, lat, lon, dst.relative_to(C.OUTPUT_DIR).as_posix(), source))
         self.truth[cur.lastrowid] = truth
+        if meta.get("targets_rejected"):
+            self.rejected[cur.lastrowid] = list(meta["targets_rejected"])
         d.photos_sent += 1
         self.photo_queue.put_nowait(PhotoEvent(cur.lastrowid, d.id, iso, lat, lon, dst, source))
         log.info("%s photo #%d at %.5f, %.5f (agl %.0f m, %d target(s) in view)", d.id, cur.lastrowid, lat, lon,
@@ -406,6 +426,7 @@ class Fleet(AreaMixin):
     def score(self, photo_id: int, incident_type: str, severity: int, confidence: float) -> None:
         """Compare the vision model's answer with what Unity says was in the picture (ground truth)."""
         truth = self.truth.pop(photo_id, None)
+        rejected = self.rejected.pop(photo_id, None)
         if truth is None:
             return
         said = incident_type not in ("none",) and severity > 0
@@ -414,7 +435,8 @@ class Fleet(AreaMixin):
         try:
             with open(EVAL_PATH, "a", encoding="utf-8") as fh:
                 fh.write(json.dumps({"photo_id": photo_id, "targets_in_view": truth, "vision": incident_type,
-                                     "severity": severity, "confidence": confidence, "result": key},
+                                     "severity": severity, "confidence": confidence, "result": key,
+                                     **({"targets_rejected": rejected} if rejected else {})},
                                     ensure_ascii=False) + "\n")
         except OSError:
             log.exception("Writing %s failed", EVAL_PATH)
@@ -504,8 +526,8 @@ class Fleet(AreaMixin):
             area = None
             if f:
                 e0, n0 = self.geo.metres(f.lat_min, f.lon_min)
-                e1, n1 = self.geo.metres(f.lat_max, f.lon_max)
-                area = [round(n0, 2), round(n1, 2), round(e0, 2), round(e1, 2)]
+                e1, n1 = self.geo.metres(f.lat_max, f.lon_max)    # (x, z): a turned scene swaps the corners
+                area = [round(min(n0, n1), 2), round(max(n0, n1), 2), round(min(e0, e1), 2), round(max(e0, e1), 2)]
             self._send("patrol", ids=[d.index for d in drones], area=area)
 
     def recall(self, drone_ids: list[str] | None) -> list[str]:

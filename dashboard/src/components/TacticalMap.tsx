@@ -3,7 +3,8 @@ import L from 'leaflet';
 import { MapContainer, ZoomControl, useMap } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import type { DiscoveryPulse, DisasterEvent, Drone, LatLng, Lens, MapLayers, MapTool, Selection } from '../types';
-import { ProceduralTileLayer } from '../map/ProceduralTileLayer';
+import { ProceduralTileLayer, setOsmBasemap } from '../map/ProceduralTileLayer';
+import { loadOsmBasemap } from '../map/osmBasemap';
 import { MAP_CENTER, MAP_ZOOM } from '../map/basemapGeometry';
 import { groupColocated } from '../map/overlays';
 import { eventOpacity, isDangerLens } from '../lens';
@@ -49,7 +50,19 @@ function OfflineBasemap() {
   useEffect(() => {
     const layer = new ProceduralTileLayer({ zIndex: 1 });
     layer.addTo(map);
+    // The real streets of the scene's part of Warsaw (OpenStreetMap), when the cut-out is there.
+    let credit: L.Control.Attribution | null = null;
+    let live = true;
+    loadOsmBasemap().then((osm) => {
+      if (!live || !osm) return;
+      setOsmBasemap(osm);
+      layer.redraw();
+      credit = L.control.attribution({ prefix: false, position: 'bottomleft' }).addAttribution(osm.attribution);
+      credit.addTo(map);
+    });
     return () => {
+      live = false;
+      credit?.remove();
       layer.remove();
     };
   }, [map]);

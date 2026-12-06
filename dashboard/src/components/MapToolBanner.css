@@ -33,3 +33,22 @@
 .map-tool-banner.is-error {
   background: #c5221f;
 }
+
+.map-tool-banner.is-notice:has(.map-tool-action) {
+  padding: 6px 6px 6px 16px;
+}
+
+.map-tool-action {
+  flex: none;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 16px;
+  background: #8ab4f8;
+  color: #202124;
+  font: 500 13px var(--font);
+  cursor: pointer;
+}
+
+.map-tool-action:hover {
+  background: #aecbfa;
+}

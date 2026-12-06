@@ -88,6 +88,11 @@ STRINGS: dict[str, dict[str, str]] = {
         "msg.waypoint": "{drones} → waypoint {lat:.5f}, {lon:.5f} (przelot nad punktem, potem powrót do patrolu)",
         "msg.waypoint_cleared": "{drones}: waypoint usunięty, powrót do patrolu",
         "msg.no_waypoint": "Żaden z tych dronów nie ma waypointu.",
+        "msg.waypoint_moved": "Punkt leżał tuż za obszarem dronów – przesunięty na jego skraj.",
+        "msg.area_kept": "{drones}: punkt jest poza obszarem „{area}” – po przelocie wraca do jego patrolu "
+                         "(żeby zwolnić drona z tego obszaru: waypoint ze zwolnieniem albo „patrol całego obszaru”).",
+        "msg.area_released": "{drones}: zwolniony z patrolu obszaru „{area}” – po przelocie patroluje cały obszar.",
+        "msg.usage_waypoint": "Użycie: /waypoint <drone-1|all> <lat lon|#id_incydentu> [zwolnij]",
         "feed.operator": "Operator (mapa)",
         "feed.operator_failed": "nie wykonano {action}: {error}",
         "msg.focus": "{drones} → {target} (obszar: {box}). Drony patrolują teraz tylko ten obszar.",
@@ -120,7 +125,9 @@ STRINGS: dict[str, dict[str, str]] = {
             "- /map – otwórz dashboard w przeglądarce, /reset – restart wszystkiego (baza, zdjęcia, drony)\n"
             "- /report – raport ze zdjęciami w czacie, /photos – ostatnie zdjęcia, /incident 3 – incydent ze zdjęciami\n"
             "- /focus drone-1 północ | /focus all #3 – skierowanie dronów, /patrol all – cały obszar, "
-            "/recall drone-2 – powrót do bazy\n\n"
+            "/recall drone-2 – powrót do bazy\n"
+            "- /waypoint drone-2 #3 | /waypoint drone-2 52.2195 20.9840 – przelot nad punktem; z „zwolnij” dron "
+            "opuszcza swój obszar patrolu, /waypoint drone-2 usun – usunięcie waypointu\n\n"
             "Możesz też pisać zwykłym językiem, np. „Jaki jest najpoważniejszy incydent?”, "
             "„Wyślij drona 2 nad incydent 3”, „Pokaż zdjęcia pożarów”."
         ),
@@ -236,6 +243,11 @@ STRINGS: dict[str, dict[str, str]] = {
         "msg.waypoint": "{drones} → waypoint {lat:.5f}, {lon:.5f} (fly over the spot, then back to patrol)",
         "msg.waypoint_cleared": "{drones}: waypoint removed, back to patrol",
         "msg.no_waypoint": "None of these drones has a waypoint.",
+        "msg.waypoint_moved": "The point was just outside the drone area - moved to its edge.",
+        "msg.area_kept": "{drones}: the point is outside area \"{area}\" - it returns to patrol that area afterwards "
+                         "(to release the drone from it: a waypoint with release, or \"patrol the whole area\").",
+        "msg.area_released": "{drones}: released from patrolling area \"{area}\" - patrols the whole area afterwards.",
+        "msg.usage_waypoint": "Usage: /waypoint <drone-1|all> <lat lon|#incident_id> [release]",
         "feed.operator": "Operator (map)",
         "feed.operator_failed": "{action} not applied: {error}",
         "msg.focus": "{drones} → {target} (area: {box}). The drones now patrol only this area.",
@@ -261,7 +273,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "msg.help": (
             "DroNet – local drone photo analysis agent.\n\n"
             "Commands: /status, /incidents, /plan, /pause, /resume, /map, /report, /photos, /incident <id>,\n"
-            "/focus <drone|all> <direction|#id|lat lon>, /patrol <drone|all>, /recall <drone|all>, /reset.\n"
+            "/focus <drone|all> <direction|#id|lat lon>, /patrol <drone|all>, /recall <drone|all>, /reset,\n"
+            "/waypoint <drone|all> <lat lon|#id> [release] | /waypoint <drone> clear.\n"
             "You can also ask in plain language."
         ),
         "msg.llm_error": "Language model error: {err}. Is Ollama running ({url})?",

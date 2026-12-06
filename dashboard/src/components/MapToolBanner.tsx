@@ -33,6 +33,11 @@ export function MapToolBanner({ tool, notice, names, onCancel }: MapToolBannerPr
     return (
       <div className={`map-tool-banner is-notice${notice.error ? ' is-error' : ''}`} role="status">
         <span>{notice.text}</span>
+        {notice.action && (
+          <button type="button" className="map-tool-action" onClick={notice.action.run}>
+            {notice.action.label}
+          </button>
+        )}
       </div>
     );
   }

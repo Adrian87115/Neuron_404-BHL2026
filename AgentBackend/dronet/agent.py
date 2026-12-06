@@ -83,10 +83,28 @@ TOOLS = [
             "incident_id": {"type": "integer", "description": "Patrol around this incident"},
             "lat": {"type": "number"}, "lon": {"type": "number"},
             "radius_m": {"type": "number", "description": "Half-size of the patrol box around an incident or "
-                                                          "point, metres (default 40)"}},
+                                                          "point, metres on the map (default: a small box)"}},
             "required": ["drone_ids"]}}},
     {"type": "function", "function": {
         "name": "patrol_whole_area", "description": "Cancel the focus: drones patrol the whole area again.",
+        "parameters": {"type": "object", "properties": {
+            "drone_ids": {"type": "array", "items": {"type": "string"}, "description": '["drone-1"] or ["all"]'}},
+            "required": ["drone_ids"]}}},
+    {"type": "function", "function": {
+        "name": "set_waypoint",
+        "description": "Send drones to fly over one spot (an incident, or lat+lon ONLY if the operator typed them), "
+                       "then back to patrol. A drone with a patrol area returns to that area afterwards, unless "
+                       "release_area is true: then it leaves its patrol area for good (use when the operator wants "
+                       "the drone off that area / reassigned / free).",
+        "parameters": {"type": "object", "properties": {
+            "drone_ids": {"type": "array", "items": {"type": "string"}, "description": '["drone-2"] or ["all"]'},
+            "incident_id": {"type": "integer", "description": "Fly over this incident"},
+            "lat": {"type": "number"}, "lon": {"type": "number"},
+            "release_area": {"type": "boolean", "description": "Remove the drone from its patrol area if the "
+                                                               "point is outside it (default false)"}},
+            "required": ["drone_ids"]}}},
+    {"type": "function", "function": {
+        "name": "clear_waypoint", "description": "Cancel the operator waypoint: drones go straight back to patrol.",
         "parameters": {"type": "object", "properties": {
             "drone_ids": {"type": "array", "items": {"type": "string"}, "description": '["drone-1"] or ["all"]'}},
             "required": ["drone_ids"]}}},
@@ -117,10 +135,12 @@ TOOLS = [
 ]
 
 TOOL_KIND = {"pause_simulation": "execute", "resume_simulation": "execute", "create_action_plan": "think",
-             "focus_drones": "execute", "patrol_whole_area": "execute", "return_to_base": "execute"}
+             "focus_drones": "execute", "patrol_whole_area": "execute", "return_to_base": "execute",
+             "set_waypoint": "execute", "clear_waypoint": "execute"}
 DISPLAY_TOOLS = {"show_photo_report", "show_incident_photos", "show_latest_photos"}
 
-COMMANDS = ["status", "incidents", "report", "photos", "incident", "focus", "patrol", "recall", "plan", "pause",
+COMMANDS = ["status", "incidents", "report", "photos", "incident", "focus", "waypoint", "patrol", "recall", "plan",
+            "pause",
             "resume", "map", "reset", "help"]
 RESET_CONFIRM = ("tak", "yes", "confirm", "potwierdzam")
 
@@ -168,7 +188,7 @@ def parse_drone_ids(value: Any) -> list[str] | None:
 ACTION_CLAIM = re.compile(r"skierowal|skierowan|wyslal|wyslan|odeslal|odeslan|zawrocil|wstrzymal|wstrzyman|wznowil|"
                           r"wznowion|uruchomion|uruchomil|zatrzymal|zatrzyman|odzyskan|kieruje|kierujemy|wysylam|"
                           r"wracaja|wraca do bazy|leca |leci |patroluja|redirected|i sent|sent the|recalled|paused|"
-                          r"resumed")
+                          r"resumed|zwolnil|zwolnion|released")
 
 
 def claims_action(reply: str) -> bool:
@@ -182,7 +202,8 @@ NICKNAMES = ["jedynka", "dwójka", "trójka", "czwórka", "piątka", "szóstka",
 
 
 CORRECTION = ("[system] You did not call any tool, so NOTHING happened. Call the correct tool now "
-              "(focus_drones / patrol_whole_area / return_to_base / pause_simulation / resume_simulation), "
+              "(focus_drones / set_waypoint / patrol_whole_area / return_to_base / pause_simulation / "
+              "resume_simulation), "
               "or say that you cannot do it.")
 
 
@@ -386,6 +407,12 @@ class DroNetAgent(Agent):
         elif cmd in ("focus", "skieruj"):
             drones, target = self._parse_focus(args)
             await self._say(sid, app.focus_drones(drones, **target))
+        elif cmd in ("waypoint", "wp"):
+            drones, target = self._parse_waypoint(args)
+            if target is None:
+                await self._say(sid, app.clear_waypoint(drones))
+            else:
+                await self._say(sid, app.set_waypoint(drones, **target))
         elif cmd == "patrol":
             await self._say(sid, app.clear_focus(parse_drone_ids(args[0] if args else "all")))
         elif cmd in ("recall", "baza"):
@@ -418,6 +445,28 @@ class DroNetAgent(Agent):
             await self._say(sid, t("msg.reset_done"))
         else:
             await self._say(sid, t("msg.help"))
+
+    @staticmethod
+    def _parse_waypoint(args: list[str]) -> tuple[list[str] | None, dict | None]:
+        """'/waypoint drone-2 #3 [zwolnij]' | '/waypoint 2 52.2195 20.9840 [release]' | '/waypoint 2 usun' (None)."""
+        usage = t("msg.usage_waypoint")
+        if len(args) < 2:
+            raise ValueError(usage)
+        drones, rest = parse_drone_ids(args[0]), [_ascii(a) for a in args[1:]]
+        if rest[0] in ("usun", "clear", "off", "cancel", "anuluj"):
+            return drones, None
+        release = any(a in ("zwolnij", "release", "free", "uwolnij") for a in rest)
+        nums = []
+        for a in rest:
+            try:
+                nums.append(float(a.replace(",", ".").lstrip("#")))
+            except ValueError:
+                break
+        if len(nums) >= 2 and "." in rest[0]:
+            return drones, {"lat": nums[0], "lon": nums[1], "release_area": release}
+        if nums and nums[0].is_integer() and "." not in rest[0]:
+            return drones, {"incident_id": int(nums[0]), "release_area": release}
+        raise ValueError(usage)
 
     @staticmethod
     def _parse_focus(args: list[str]) -> tuple[list[str] | None, dict]:
@@ -522,7 +571,13 @@ class DroNetAgent(Agent):
                     parse_drone_ids(args.get("drone_ids")),
                     direction=(parse_direction(direction) or direction) if direction else None,
                     incident_id=args.get("incident_id"), lat=args.get("lat"), lon=args.get("lon"),
-                    radius_m=float(args.get("radius_m") or 40))
+                    radius_m=float(args["radius_m"]) if args.get("radius_m") else None)
+            elif name == "set_waypoint":
+                result = app.set_waypoint(parse_drone_ids(args.get("drone_ids")), lat=args.get("lat"),
+                                          lon=args.get("lon"), incident_id=args.get("incident_id"),
+                                          release_area=bool(args.get("release_area")))
+            elif name == "clear_waypoint":
+                result = app.clear_waypoint(parse_drone_ids(args.get("drone_ids")))
             elif name == "patrol_whole_area":
                 result = app.clear_focus(parse_drone_ids(args.get("drone_ids")))
             elif name == "return_to_base":

@@ -207,7 +207,7 @@ class DroNet:
     # ------------------------------------------------------------------ drone control (agent tools / commands)
     def focus_drones(self, drone_ids: list[str] | None, direction: str | None = None,
                      incident_id: int | None = None, lat: float | None = None, lon: float | None = None,
-                     radius_m: float = 40.0) -> str:
+                     radius_m: float | None = None) -> str:
         """Make drones patrol one part of the area. Raises ValueError with an operator-readable message."""
         if incident_id is not None:
             inc = row(self.conn, "SELECT lat, lon FROM incidents WHERE id=?", (int(incident_id),))
@@ -240,10 +240,36 @@ class DroNet:
         self.feed.note(msg)
         return msg
 
-    def set_waypoint(self, drone_ids: list[str] | None, lat: float, lon: float) -> str:
-        ids = self.fleet.set_waypoint(drone_ids, lat, lon)
-        msg = t("msg.waypoint", drones=", ".join(ids), lat=lat, lon=lon)
-        self.feed.changed()
+    def set_waypoint(self, drone_ids: list[str] | None, lat: float | None = None, lon: float | None = None,
+                     release_area: bool = False, incident_id: int | None = None) -> str:
+        """Operator waypoint (a point or an incident). A drone patrolling an area that does not contain the point
+        flies there and back to that area - or, with release_area, leaves the area for good (the drones still on
+        it share it again) and patrols the whole area afterwards."""
+        if incident_id is not None:
+            inc = row(self.conn, "SELECT lat, lon FROM incidents WHERE id=?", (int(incident_id),))
+            if not inc:
+                raise ValueError(t("msg.no_incident", id=incident_id))
+            lat, lon = inc["lat"], inc["lon"]
+        if lat is None or lon is None:
+            raise ValueError(t("msg.usage_waypoint"))
+        lat, lon, moved = self.fleet.clamp_inside(float(lat), float(lon))
+        drones = self.fleet.select(drone_ids)
+        outside = [d for d in drones if d.focus and not d.focus.contains(lat, lon)]
+        areas = {d.id: focus_label(d.focus.label) for d in outside}
+        if release_area and outside:
+            self.fleet.set_focus([d.id for d in outside], None)
+        ids = self.fleet.set_waypoint([d.id for d in drones], lat, lon)
+        parts = [t("msg.waypoint", drones=", ".join(ids), lat=lat, lon=lon)]
+        if moved:
+            parts.append(t("msg.waypoint_moved"))
+        for area in dict.fromkeys(areas.values()):
+            who = ", ".join(i for i, a in areas.items() if a == area)
+            parts.append(t("msg.area_released" if release_area else "msg.area_kept", drones=who, area=area))
+        msg = " ".join(parts)
+        if release_area and outside:
+            self.feed.note(msg)
+        else:
+            self.feed.changed()
         return msg
 
     def clear_waypoint(self, drone_ids: list[str] | None) -> str:

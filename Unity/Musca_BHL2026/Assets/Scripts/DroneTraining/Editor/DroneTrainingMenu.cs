@@ -63,18 +63,27 @@ static class DroneTrainingMenu
 
     // Command line (no Editor window), used to build the player DroNet starts by itself (config.toml unity_exe):
     //   Unity -batchmode -quit -projectPath Unity/Musca_BHL2026 -executeMethod DroneTrainingMenu.BuildLinuxPlayerBatch
+    // Another scene into its own folder:
+    //   ... -buildScene Assets/Scenes/Warszawa.unity -buildOut Builds/MuscaWarszawa/MuscaTraining.x86_64
     public static void BuildLinuxPlayerBatch()
     {
         PlayerSettings.runInBackground = true;
         var options = new BuildPlayerOptions
         {
-            scenes = new[] { "Assets/Scenes/SampleScene.unity" },
-            locationPathName = "Builds/MuscaTraining/MuscaTraining.x86_64",
+            scenes = new[] { Arg("-buildScene") ?? "Assets/Scenes/SampleScene.unity" },
+            locationPathName = Arg("-buildOut") ?? "Builds/MuscaTraining/MuscaTraining.x86_64",
             target = BuildTarget.StandaloneLinux64,
             options = BuildOptions.None,
         };
         BuildReport report = BuildPipeline.BuildPlayer(options);
-        Debug.Log($"[DroneTraining] batch build {report.summary.result}: {options.locationPathName}");
+        Debug.Log($"[DroneTraining] batch build {report.summary.result}: {options.scenes[0]} -> {options.locationPathName}");
         if (report.summary.result != BuildResult.Succeeded) EditorApplication.Exit(1);
+    }
+
+    static string Arg(string name)
+    {
+        string[] args = System.Environment.GetCommandLineArgs();
+        for (int i = 0; i < args.Length - 1; i++) if (args[i] == name) return args[i + 1];
+        return null;
     }
 }

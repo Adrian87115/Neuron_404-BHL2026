@@ -70,6 +70,10 @@ public class DroneTrainingBridge : MonoBehaviour
     [Tooltip("Layer of the drone bodies. Drone cameras and physics queries ignore it. 2 = built-in 'Ignore Raycast'.")]
     public int droneLayer = 2;
     public Color droneColor = new Color(0.95f, 0.35f, 0.1f);
+    [Tooltip("Drone body model (propellers named Propeller*, spun by DronePropellers). Empty: Resources/DroneModel/drone, " +
+             "else two coloured boxes.")]
+    public GameObject droneModel;
+    public float droneModelScale = 2f;
     [Tooltip("Render all drone cameras into one texture and read it back once per step (faster). Turn off if images look wrong.")]
     public bool atlasReadback = true;
     [Tooltip("Drone cameras show the other drones, so the brain can learn to keep clear of them.")]
@@ -97,6 +101,12 @@ public class DroneTrainingBridge : MonoBehaviour
     public bool photoPostProcessing = true;
     [Tooltip("Ground truth of a photo lists a search target only if it is at least this big in the picture (px).")]
     public float photoMinTargetPixels = 16f;
+    [Tooltip("DroNet photos show the person-only visuals (smoke, fire, debris, detailed textures; see UserViewVisuals), " +
+             "so the vision model judges the same scene a person would. Off: the plain world of the brain cameras.")]
+    public bool photoSeesUserVisuals = true;
+    [Tooltip("Let the six find renders show the person-only visuals (smoke, fire, debris, detailed textures; see UserViewVisuals). " +
+             "Off: they show the same plain world as the drone cameras.")]
+    public bool captureSeesUserVisuals = false;
     [Tooltip("Seconds the last find's renders stay on screen.")]
     public float showFindSeconds = 8f;
 
@@ -154,6 +164,7 @@ public class DroneTrainingBridge : MonoBehaviour
         public string ground_object;
         public string[] targets_in_view;           // ground truth: search targets inside the picture
         public float[] target_positions;           // x, y, z per target in targets_in_view
+        public string[] targets_rejected;          // debugging: targets inside the view that did not count, and why
     }
 
     [Serializable]
@@ -406,6 +417,7 @@ public class DroneTrainingBridge : MonoBehaviour
                     ? $", skipped {skipped} meshes without Read/Write enabled (enable it in their import settings for builds)" : ""));
         }
         Physics.SyncTransforms();
+        TrimBoundsToStreetLevel();
         Vector3 mn = worldBounds.min, mx = worldBounds.max;
         Debug.Log($"[DroneTrainingBridge] world x {mn.x:0}..{mx.x:0}, z {mn.z:0}..{mx.z:0}, y {mn.y:0.0}..{mx.y:0.0}; " +
                   $"{targets.Count} targets; waiting for Python on {host}:{port}");
@@ -855,6 +867,44 @@ public class DroneTrainingBridge : MonoBehaviour
         d.t.rotation = Quaternion.identity;
     }
 
+    // City models often stand on a plinth or a lower margin (map2model's print base, the rim around the Łódź
+    // model). Patrols over it drop to their height above that low ground and then fly into the plate's edge, so the
+    // reported world shrinks, side by side, to where the ground is at street level (the commonest height near the
+    // middle). Each side moves inwards in 2 m steps while more than a third of its line is clearly lower.
+    void TrimBoundsToStreetLevel()
+    {
+        Vector3 mn = worldBounds.min, mx = worldBounds.max;
+        var mid = new List<float>();
+        for (int i = 1; i < 10; i++)
+        for (int j = 1; j < 10; j++)
+            mid.Add(SurfaceHeight(Mathf.Lerp(mn.x, mx.x, 0.25f + 0.05f * i), Mathf.Lerp(mn.z, mx.z, 0.25f + 0.05f * j)));
+        mid.Sort();
+        float level = mid[mid.Count / 4];                   // street level: the lower quarter (roofs are higher)
+        const float Low = 1.5f, Step = 2f;
+        const int Samples = 40;
+        bool LowLine(bool alongX, float at, float from, float to)
+        {
+            int low = 0;
+            for (int k = 0; k < Samples; k++)
+            {
+                float u = Mathf.Lerp(from, to, (k + 0.5f) / Samples);
+                float h = alongX ? SurfaceHeight(u, at) : SurfaceHeight(at, u);
+                if (h < level - Low) low++;
+            }
+            return low * 3 > Samples;
+        }
+        float x0 = mn.x, x1 = mx.x, z0 = mn.z, z1 = mx.z;
+        float maxX = 0.25f * (x1 - x0), maxZ = 0.25f * (z1 - z0);
+        while (x0 - mn.x < maxX && LowLine(false, x0, z0, z1)) x0 += Step;
+        while (mx.x - x1 < maxX && LowLine(false, x1, z0, z1)) x1 -= Step;
+        while (z0 - mn.z < maxZ && LowLine(true, z0, x0, x1)) z0 += Step;
+        while (mx.z - z1 < maxZ && LowLine(true, z1, x0, x1)) z1 -= Step;
+        if (x0 == mn.x && x1 == mx.x && z0 == mn.z && z1 == mx.z) return;
+        worldBounds.SetMinMax(new Vector3(x0, mn.y, z0), new Vector3(x1, mx.y, z1));
+        Debug.Log($"[DroneTrainingBridge] street level y {level:0.0}: world trimmed by x {x0 - mn.x:0}/{mx.x - x1:0} m, " +
+                  $"z {z0 - mn.z:0}/{mx.z - z1:0} m (low ground around the city)");
+    }
+
     float SurfaceHeight(float x, float z)
     {
         var from = new Vector3(x, worldBounds.max.y + 200f, z);
@@ -915,8 +965,11 @@ public class DroneTrainingBridge : MonoBehaviour
     {
         var root = new GameObject($"TrainingDrone {index}");
         root.layer = droneLayer;
-        AddPart(root.transform, PrimitiveType.Cube, Vector3.zero, new Vector3(0.8f, 0.18f, 0.8f), droneColor);
-        AddPart(root.transform, PrimitiveType.Cube, new Vector3(0f, 0f, 0.5f), new Vector3(0.2f, 0.12f, 0.35f), Color.white);  // nose
+        if (!AddModel(root.transform))
+        {
+            AddPart(root.transform, PrimitiveType.Cube, Vector3.zero, new Vector3(0.8f, 0.18f, 0.8f), droneColor);
+            AddPart(root.transform, PrimitiveType.Cube, new Vector3(0f, 0f, 0.5f), new Vector3(0.2f, 0.12f, 0.35f), Color.white);  // nose
+        }
 
         var camGo = new GameObject("DownCamera");
         camGo.layer = droneLayer;
@@ -929,7 +982,9 @@ public class DroneTrainingBridge : MonoBehaviour
         cam.nearClipPlane = 0.3f;
         cam.farClipPlane = 3000f;
         // the camera hangs below the body, so it never sees its own drone, only the others
-        cam.cullingMask = dronesSeeEachOther ? ~0 : ~(1 << droneLayer);
+        // (and never the person-only visuals: smoke, fire, debris, detailed ground; see ViewSplit)
+        cam.cullingMask = ViewSplit.WithoutUserVisuals(dronesSeeEachOther ? ~0 : ~(1 << droneLayer));
+        camGo.AddComponent<ViewSplitCamera>().view = ViewSplitCamera.View.Machine;
         cam.allowMSAA = false;
         cam.allowHDR = false;
         cam.targetTexture = atlas;
@@ -951,6 +1006,7 @@ public class DroneTrainingBridge : MonoBehaviour
         photoCam.nearClipPlane = 0.2f;
         photoCam.farClipPlane = 3000f;
         photoCam.cullingMask = ~(1 << droneLayer);                       // no drone bodies in the photos
+        photoGo.AddComponent<ViewSplitCamera>();
         SetUpPhotoCamera(photoCam);
 
         // Searcher + kinematic body + collider: lets EventObject triggers find this drone.
@@ -967,6 +1023,37 @@ public class DroneTrainingBridge : MonoBehaviour
         searcher.OnEventObjectEntered += (eventObj, tex) => OnFound(d, eventObj, tex);
         drones.Add(d);
         return d;
+    }
+
+    // The drone model (nose = +z), on the drone layer, without colliders, with lit materials in the model's colours.
+    bool AddModel(Transform parent)
+    {
+        GameObject model = droneModel != null ? droneModel : Resources.Load<GameObject>("DroneModel/drone");
+        if (model == null) return false;
+        GameObject g = Instantiate(model, parent, false);
+        g.name = "Model";
+        g.transform.localPosition = Vector3.zero;
+        g.transform.localRotation = Quaternion.identity;
+        g.transform.localScale = Vector3.one * droneModelScale;
+        Shader lit = Shader.Find("Universal Render Pipeline/Lit");
+        foreach (Transform t in g.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = droneLayer;
+        foreach (Collider c in g.GetComponentsInChildren<Collider>(true)) Destroy(c);
+        foreach (Renderer r in g.GetComponentsInChildren<Renderer>(true))
+        {
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+            if (lit == null) continue;
+            Material[] mats = r.sharedMaterials;
+            for (int i = 0; i < mats.Length; i++)
+            {
+                Color col = mats[i] != null && mats[i].HasProperty("_BaseColor") ? mats[i].GetColor("_BaseColor")
+                          : mats[i] != null && mats[i].HasProperty("_Color") ? mats[i].GetColor("_Color") : Color.grey;
+                mats[i] = new Material(lit) { color = col };
+                mats[i].SetFloat("_Smoothness", 0.35f);
+            }
+            r.sharedMaterials = mats;
+        }
+        g.AddComponent<DronePropellers>();
+        return true;
     }
 
     void AddPart(Transform parent, PrimitiveType type, Vector3 pos, Vector3 scale, Color color)
@@ -1135,6 +1222,8 @@ public class DroneTrainingBridge : MonoBehaviour
         EnsureCaptureCamera();                                     // the capture render texture
         Camera cam = d.photoCam;
         cam.fieldOfView = photoFieldOfView;
+        cam.cullingMask = photoSeesUserVisuals ? ~(1 << droneLayer) : ViewSplit.WithoutUserVisuals(~(1 << droneLayer));
+        cam.GetComponent<ViewSplitCamera>().view = photoSeesUserVisuals ? ViewSplitCamera.View.Person : ViewSplitCamera.View.Machine;
         cam.transform.localRotation = Quaternion.Euler(Mathf.Clamp(pitch, 5f, 90f), 0f, 0f);   // gimbal
         float yaw = d.t.eulerAngles.y;
         Vector3 pos = cam.transform.position;
@@ -1156,28 +1245,48 @@ public class DroneTrainingBridge : MonoBehaviour
         Plane[] planes = GeometryUtility.CalculateFrustumPlanes(cam);
         var names = new List<string>();
         var positions = new List<float>();
+        var rejected = new List<string>();
+        var parts = new List<Renderer>();
         foreach (Transform t in targetRoots)
         {
             if (t == null) continue;
             Vector3 c = t.position;
-            bool any = false;
-            var b = new Bounds(c, Vector3.zero);
+            // the target's own visible parts: not particles, not the person-only crash dressing (decals, skid marks,
+            // debris on the UserViewOnly layer), which would stretch the box far beyond the cars
+            parts.Clear();
             foreach (Renderer r in t.GetComponentsInChildren<Renderer>())
+                if (r.enabled && !(r is ParticleSystemRenderer) && r.gameObject.layer != ViewSplit.Layer) parts.Add(r);
+            if (parts.Count == 0) continue;                                     // invisible markers do not count
+            Bounds b = parts[0].bounds;
+            foreach (Renderer r in parts) b.Encapsulate(r.bounds);
+            if (!GeometryUtility.TestPlanesAABB(planes, b)) continue;
+            float px = ScreenSize(cam, b);
+            if (px < photoMinTargetPixels) { rejected.Add($"{t.name}: {px:0} px"); continue; }   // too small to recognise
+            // visible, not hidden behind a building: a ray from the camera reaches one of its biggest parts first
+            parts.Sort((r1, r2) => r2.bounds.size.sqrMagnitude.CompareTo(r1.bounds.size.sqrMagnitude));
+            bool seen = false;
+            string blocker = null;
+            for (int k = 0; k < parts.Count && k < 8 && !seen; k++)
             {
-                if (!r.enabled || r is ParticleSystemRenderer) continue;
-                if (!any) { b = r.bounds; any = true; } else b.Encapsulate(r.bounds);
+                Bounds pb = parts[k].bounds;
+                Vector3 dir = pb.center - pos;
+                if (!Physics.Raycast(pos, dir.normalized, out RaycastHit h2, dir.magnitude, queryMask, QueryTriggerInteraction.Ignore)
+                    || h2.transform.IsChildOf(t) || b.Contains(h2.point) || (h2.point - pb.center).sqrMagnitude < 0.25f)
+                    seen = true;
+                else if (blocker == null)
+                    blocker = $"{h2.collider.name} at {h2.distance:0.0} of {dir.magnitude:0.0} m";
             }
-            if (!any || !GeometryUtility.TestPlanesAABB(planes, b)) continue;   // invisible markers do not count
-            if (ScreenSize(cam, b) < photoMinTargetPixels) continue;            // too small to recognise
-            // visible, not hidden behind a building: a ray from the camera reaches the target's box first
-            Vector3 dir = b.center - pos;
-            if (Physics.Raycast(pos, dir.normalized, out RaycastHit h2, dir.magnitude, queryMask, QueryTriggerInteraction.Ignore)
-                && !h2.transform.IsChildOf(t) && !b.Contains(h2.point)) continue;
+            if (!seen)
+            {
+                rejected.Add($"{t.name}: hidden by {blocker}, box {b.size.x:0.0}x{b.size.y:0.0}x{b.size.z:0.0}");
+                continue;
+            }
             names.Add(t.name);
             positions.Add(c.x); positions.Add(c.y); positions.Add(c.z);
         }
         meta.targets_in_view = names.ToArray();
         meta.target_positions = positions.ToArray();
+        meta.targets_rejected = rejected.ToArray();
 
         byte[] metaBytes = Encoding.UTF8.GetBytes(JsonUtility.ToJson(meta));
         BeginMessage('J');
@@ -1227,10 +1336,12 @@ public class DroneTrainingBridge : MonoBehaviour
             captureCam.enabled = false;
             captureCam.nearClipPlane = 0.1f;
             captureCam.farClipPlane = 3000f;
-            captureCam.cullingMask = ~(1 << droneLayer);
             SetUpPhotoCamera(captureCam);
         }
         captureCam.fieldOfView = captureFieldOfView;
+        captureCam.cullingMask = captureSeesUserVisuals ? ~(1 << droneLayer) : ViewSplit.WithoutUserVisuals(~(1 << droneLayer));
+        if (!captureCam.TryGetComponent(out ViewSplitCamera split)) split = captureCam.gameObject.AddComponent<ViewSplitCamera>();
+        split.view = captureSeesUserVisuals ? ViewSplitCamera.View.Person : ViewSplitCamera.View.Machine;
         if (captureRT == null || captureRT.width != w || captureRT.height != h)
         {
             if (captureRT != null) { captureRT.Release(); Destroy(captureRT); }
