@@ -10,7 +10,7 @@ language = "pl"                    # operator-facing language: "pl" or "en"
 
 photos_dir = "data/photos"         # source images (may contain subfolders)
 kb_dir = "data/kb"                 # knowledge base (markdown) for action plans
-num_drones = 5
+num_drones = 4
 telemetry_interval_s = 1
 
 # The drones are flown in the Unity scene (Unity/Musca_BHL2026, DroneTrainingBridge) by the fly brain
@@ -24,11 +24,13 @@ unity_port = 5150
 unity_wait_s = 8
 # The built player (Tools > Drone Training > Build Training Player, or the batch command in README): DroNet starts
 # it in a window next to the IDE. If the file is missing, DroNet waits for the Unity Editor (press Play) instead.
-unity_exe = "../Unity/Musca_BHL2026/Builds/MuscaTraining/MuscaTraining.x86_64"
+# unity_exe = "../Unity/Musca_BHL2026/Builds/MuscaTraining/MuscaTraining.x86_64"
+unity_exe = "../Unity/Musca_BHL2026/Builds/MuscaWarszawa/MuscaTraining.x86_64"
+
 fleet_pilot = "flybrain"           # flybrain | expert (the classical controller the fly brain learned from)
 flybrain_checkpoint = "checkpoints/ppo.pt"
 fleet_python = ""                  # empty = find a Python with numpy + torch (e.g. /usr/bin/python3)
-cruise_alt_m = 25                  # patrol height above ground
+cruise_alt_m = 12                  # patrol height above ground
 # Photos: Unity renders each drone's camera on request; the vision model alone decides whether a photo shows an
 # incident. At most photo_max_pending photos wait for the model; the drone that flew farthest since its last photo
 # goes next. Unity's ground truth (search targets in the picture) only scores the model (/status, vision_eval.jsonl).
@@ -38,7 +40,7 @@ photo_max_pending = 2
 unity_finds = false                # true = also send Unity's trigger finds (they reveal the target) to the model
 battery_drain_pct_s = 0.08
 charge_time_s = 30
-# The Unity scene (ul. Narutowicza) has no georeference: the centre of the scene is placed here on the map.
+# Where a scene without a [georef.<scene>] section lies: the centre of its bounds is placed here, 1:1, north = +z.
 # The drone area and the base are taken from the scene's bounds and launch pad once it is connected.
 world_origin_lat = 52.2194
 world_origin_lon = 20.9846
@@ -46,7 +48,7 @@ world_origin_lon = 20.9846
 base_lat = 52.2194                 # until the scene is connected
 base_lon = 20.9846
 
-merge_radius_m = 15               # finds closer than this are one incident (the scene is small)
+merge_radius_m = 15               # finds closer than this (scene metres) are one incident (the scene is small)
 min_confidence = 0.6
 mock_llm = false                   # true = fake LLM/VLM for testing without a GPU
 
@@ -74,3 +76,23 @@ lat_min = 52.2183
 lat_max = 52.2205
 lon_min = 20.9824
 lon_max = 20.9868
+
+# Where each Unity scene lies on the real map, so drones, incidents and patrol areas sit on the right streets of the
+# dashboard's Warsaw map. Both city models come from map2model (OpenStreetMap), fitted to OSM roads and railways:
+# Unity point (x, z) is at (lat, lon), scale = real metres per Unity metre, heading_deg = compass direction of +z.
+# The models are imported turned by 180 degrees (+z = south, +x = west).
+[georef.Warszawa]                  # map2model-52-221-20-986: Ochota, Wola, Szczesliwice; 4.2 x 3.8 km at 1:4.63
+x = -590.0                         # the middle of the model (scene bounds x -1040..-140, z -824..-5)
+z = -414.5
+lat = 52.220888
+lon = 20.985890
+scale = 4.633
+heading_deg = 180
+
+[georef.SampleScene]               # map2model-52-219-20-984 (narutowicza_textured): around pl. Narutowicza, 810 x 540 m
+x = -511.585                       # the middle of the model (imported at x -436.58, z -298.60, scale 1)
+z = -348.604
+lat = 52.218713
+lon = 20.984205
+scale = 5.4
+heading_deg = 180

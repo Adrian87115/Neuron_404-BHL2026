@@ -52,6 +52,17 @@ agent's venv needs neither: by default the runner uses the first of (this venv, 
     ```
     Or use *Tools > Drone Training > Build Training Player* in the Editor. Rebuild after changing the scene or
     the scripts. The player's log is `logs/unity_player.log`.
+  - **Warszawa (bigger city, ~900 × 820 m):** the scene `Warszawa` (teammate's map2model model of Ochota) builds
+    into its own folder; point `unity_exe` at it to fly there:
+    ```bash
+    ... -executeMethod DroneTrainingMenu.BuildLinuxPlayerBatch \
+      -buildScene Assets/Scenes/Warszawa.unity -buildOut Builds/MuscaWarszawa/MuscaTraining.x86_64
+    ```
+    ```toml
+    unity_exe = "../Unity/Musca_BHL2026/Builds/MuscaWarszawa/MuscaTraining.x86_64"
+    ```
+    Both cities stand on a lower plinth; the bridge trims the reported world to the street-level area, so
+    patrols do not dip over the plinth and fly into the city's edge.
   - **Editor instead:** without the player file, press **Play** in the Editor. The scene connects by itself,
     retrying every second.
   - `fleet_backend = "auto"` waits `unity_wait_s` (8 s) for Unity. If Unity doesn't connect, the drones fly in
@@ -92,6 +103,17 @@ agent's venv needs neither: by default the runner uses the first of (this venv, 
     correctly empty.
   - `/status` shows the score ("Model wizyjny vs prawda z Unity: …"); `output/vision_eval.jsonl` has one line
     per photo.
+- **What the photos show:** the photo camera is a "person" camera of the teammate's UserViewVisuals module
+  (smoke, fire, dents, painted streets, better facades). The fly brain's camera and the find renders keep the
+  plain, cheap scene. `DroneTrainingBridge` › `Photo Sees User Visuals` switches it off.
+- **Scene dressing:** `Tools › Drone Training › Dress Scene` (or `-executeMethod SceneDressing.DressSceneBatch`)
+  adds seeded crash sites from the car pack (`CarCrash (N)`), people lying on the ground (`Human (N)`) and
+  look-alikes that are not incidents: parked cars along the kerbs and people standing. Look-alikes have no target
+  name, so a model that reports them scores a false alarm. Running it again replaces the previous dressing.
+  Another scene and fewer objects: `-dressScene Assets/Scenes/Warszawa.unity -dressCounts 5,4,10,3` (crashes,
+  people lying, parked cars, people standing). In Warszawa crash sites go on the road surfaces.
+- **Ground-truth debugging:** a target inside the picture that did not count (too small, hidden) is listed
+  with the reason under `targets_rejected` in `output/vision_eval.jsonl`.
 - **Mock scene:** its "camera" sees only grey ground texture. It draws no objects, so it never shows an
   incident; it only tests the pipeline. Real incidents need Unity.
 - **Unity's finds** (a drone flew into an `EventObject` trigger volume, HD picture + 6 renders) are off. They
@@ -100,9 +122,20 @@ agent's venv needs neither: by default the runner uses the first of (this venv, 
 - **Updating Unity:** the scene needs the new `DroneTrainingBridge.cs` (it recompiles when you switch back to
   the Editor). An older one answers `'P'` with an error: the drones still fly, but `/status` warns that the
   scene cannot take photos.
-- **Georeference:** the scene has none. The centre of its bounds is placed at `world_origin_lat/lon` (default Plac
-  Narutowicza, Warsaw; this is an assumption, so change it if the scene models another place). On connect, the
-  drone area (`[area]`) and the base become the scene's bounds and launch pad, a few hundred metres across.
+- **Georeference:** `[georef.<scene>]` in `config.toml` puts a scene on the real map. It gives the Unity point
+  `x, z` that lies at `lat, lon`, `scale` (real metres per Unity metre) and `heading_deg` (compass direction of
+  Unity +z). Both city models come from map2model (OpenStreetMap; the mesh name holds the centre, e.g.
+  `map2model-52-221-20-986`) and were fitted to OSM roads and buildings:
+  - `Warszawa`: Ochota/Wola, 52.2038-52.2379 N, 20.9553-21.0165 E (4.2 x 3.8 km), scale 4.633, heading 180;
+  - `SampleScene`: around pl. Narutowicza (810 x 540 m), scale 5.4, heading 180.
+
+  The models are imported turned by 180 degrees (+z = south). Drones, incidents and patrol boxes therefore sit
+  on the right streets of the dashboard's map, which draws this part of Warsaw from OpenStreetMap. A scene
+  without a section has the centre of its bounds at `world_origin_lat/lon`, 1:1, +z = north. Distances the
+  agent works with in the scene (`merge_radius_m`, the smallest and the default patrol box, the 150 m waypoint
+  clamp) are scene metres, multiplied by `scale` on the map. Drones fly at scene speed, so on the map they
+  look `scale` times faster. On connect, the drone area (`[area]`) and the base become the scene's bounds and
+  launch pad.
 - Logs: `logs/fleet.log` (runner) and `logs/dronet.log`.
 
 ## Run
@@ -271,8 +304,8 @@ drone as `FOCUS <AREA>`. Low battery still overrides the focus; after recharging
   `--reset` wipes everything.
 - **The knowledge base in `data/kb/` is sample content written for the prototype, not official PSP/PRM
   procedures.** Replace it with real procedures before any real use.
-- The map position of the Unity scene is `world_origin_lat/lon`. `[area]`, `base_lat` and `base_lon` only
-  apply until the scene connects.
+- The map position of each Unity scene is its `[georef.<scene>]` section (else `world_origin_lat/lon`).
+  `[area]`, `base_lat` and `base_lon` only apply until the scene connects.
 
 ## Command-understanding eval
 

@@ -31,7 +31,7 @@ def apply_result(conn: sqlite3.Connection, cfg: Config, photo: dict, res: Vision
     if res.incident_type == "none" or (res.severity == 0 and res.incident_type != "unknown"):
         return None
 
-    nearest, best = None, cfg.merge_radius_m
+    nearest, best = None, cfg.merge_radius_m * cfg.map_scale     # the radius is in scene metres
     for inc in rows(conn, "SELECT id, lat, lon FROM incidents WHERE type=?", (res.incident_type,)):
         d = haversine_m(photo["lat"], photo["lon"], inc["lat"], inc["lon"])
         if d <= best:

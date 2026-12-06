@@ -40,6 +40,16 @@ class Area(BaseModel):
     lon_max: float
 
 
+class SceneGeoref(BaseModel):
+    """Where a Unity scene lies on the real map: Unity point (x, z) is at (lat, lon)."""
+    lat: float
+    lon: float
+    x: float = 0.0
+    z: float = 0.0
+    scale: float = Field(1.0, gt=0)        # real metres per Unity metre
+    heading_deg: float = 0.0               # compass direction of Unity +z (0 = north, 180 = south)
+
+
 class Config(BaseModel):
     llm_base_url: str = "http://localhost:11434/v1"
     text_model: str = "qwen3.5:9b"
@@ -71,6 +81,8 @@ class Config(BaseModel):
     fleet_seed: int = 0
     world_origin_lat: float = 52.2194         # where the centre of the Unity scene lies on the map
     world_origin_lon: float = 20.9846
+    georef: dict[str, SceneGeoref] = {}      # scene name -> real position, size and heading (else world_origin)
+    map_scale: float = 1.0                    # set on connect: real metres per scene metre
     area: Area
     base_lat: float
     base_lon: float

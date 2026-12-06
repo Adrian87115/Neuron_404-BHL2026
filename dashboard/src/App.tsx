@@ -28,7 +28,7 @@ export default function App() {
   const events = useMemo(() => state?.events ?? [], [state]);
   const rawDrones = useMemo(() => state?.drones ?? [], [state]);
   const names = useMemo(() => new Map(rawDrones.map((d) => [d.id, d.name])), [rawDrones]);
-  const control = useDroneControl(names);
+  const control = useDroneControl(names, rawDrones);
   // The operator's latest map edits stay visible until the agent confirms them.
   const drones = useMemo(() => control.apply(rawDrones), [control, rawDrones]);
 

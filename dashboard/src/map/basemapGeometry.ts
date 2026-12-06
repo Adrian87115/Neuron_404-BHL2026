@@ -4,7 +4,7 @@
 import type { LatLng } from '../types';
 
 // Opening view, around the mission area; the map also fits itself to the first data.
-export const MAP_CENTER: LatLng = [52.2315, 21.0075];
+export const MAP_CENTER: LatLng = [52.2209, 20.9859]; // the Warszawa Unity scene (see public/basemap)
 export const MAP_ZOOM = 15;
 
 // ---- Vistula river -------------------------------------------------------

@@ -2,7 +2,13 @@
 
 Vite + React + TypeScript + Leaflet dashboard for the local FastAPI bridge. Everything
 it uses is bundled from npm: no web fonts, no CDNs, no tile servers. The basemap is drawn
-procedurally on `<canvas>` tiles, so the app works with Wi-Fi off.
+procedurally on `<canvas>` tiles, so the app works with Wi-Fi off. The part of Warsaw the Unity scenes
+model (Ochota/Wola, 52.2005-52.2410 N, 20.9505-21.0215 E) is drawn from real OpenStreetMap data instead,
+cut out once into `public/basemap/osm.json` (© OpenStreetMap contributors, ODbL); outside it the stylized
+map stays, faded. To cut it again (needs internet once):
+
+    python3 -I scripts/osm_basemap.py fetch /tmp/osm-cache     # Overpass API, 9 tiles, ~55 MB
+    python3 -I scripts/osm_basemap.py build /tmp/osm-cache     # -> public/basemap/osm.json
 
 ## Run
 
@@ -126,6 +132,7 @@ src/
     overlays.ts            Danger-stack grouping, freshness tones, swarm index, time formatting
     basemapGeometry.ts     River, parks, arterials, sector grid (lat/lng)
     ProceduralTileLayer.ts L.GridLayer that paints canvas tiles offline
+    osmBasemap.ts          Loads and paints the OpenStreetMap cut-out (public/basemap/osm.json)
     icons.tsx              Unit icons, tone colours, divIcon SVG markup
   components/
     TacticalMap.tsx        Full-screen map, zoom control, marker layers

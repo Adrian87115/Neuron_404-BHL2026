@@ -1,0 +1,8 @@
+newmtl Dark
+Kd 0.15 0.15 0.17
+newmtl Grey
+Kd 0.55 0.55 0.58
+newmtl Red
+Kd 0.85 0.15 0.12
+newmtl Black
+Kd 0.05 0.05 0.05

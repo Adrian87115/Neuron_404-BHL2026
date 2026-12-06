@@ -4,7 +4,8 @@ The dashboard POSTs to /api/operator/action; we poll /api/operator/actions?statu
 we understand to the drone fleet and close each one as DONE or FAILED. Actions of other types (meant for other
 clients) are left alone.
 
-    SET_WAYPOINT        target_id: drone id            payload: {lat, lon}
+    SET_WAYPOINT        target_id: drone id            payload: {lat, lon, release_area?}
+                        release_area: a drone whose patrol area does not contain the point leaves that area
     CLEAR_WAYPOINT      target_id: drone id
     SET_PATROL_AREA     target_id: drone ids, comma    payload: {lat_min, lat_max, lon_min, lon_max, label?}
     CLEAR_PATROL_AREA   target_id: drone ids, comma
@@ -92,7 +93,8 @@ class OperatorLink:
         if not ids:
             raise ValueError("no drone given")
         if kind == "SET_WAYPOINT":
-            return app.set_waypoint(ids, float(payload["lat"]), float(payload["lon"]))
+            return app.set_waypoint(ids, float(payload["lat"]), float(payload["lon"]),
+                                    release_area=bool(payload.get("release_area")))
         if kind == "CLEAR_WAYPOINT":
             return app.clear_waypoint(ids)
         if kind == "SET_PATROL_AREA":

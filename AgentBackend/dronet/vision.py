@@ -54,6 +54,9 @@ def system_prompt() -> str:
         "with severity 0. Report an incident only if you can see it (smoke or flames, a crashed or overturned "
         "vehicle, cars touching each other or standing across the road or on the grass, a person lying on the ground, "
         "rubble, water over the street). "
+        "Seen from above, intact buildings often have irregular or angled shapes, many small windows and grey "
+        "paths or bare ground around them: that is normal. Report a collapsed building only for a heap of rubble "
+        "where a building stood or a building with a broken-off part lying next to it. "
         "Use \"unknown\" if you cannot tell. "
         "confidence = how sure you are about incident_type. Describe only what is visible; do not guess locations."
     )

@@ -18,7 +18,10 @@ from .geo import M_PER_DEG_LAT
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
 DIRECTIONS = ["north", "north_east", "east", "south_east", "south", "south_west", "west", "north_west", "center"]
+# In scene metres (Unity); the map's metres are cfg.map_scale times as many when the scene is scaled down.
+CLAMP_M = 150.0           # waypoints this close outside the drone area go to its edge instead of failing
 MIN_BOX_M = 20.0          # smallest patrol box the operator may draw (the Unity scene is a few hundred metres)
+FOCUS_RADIUS_M = 40.0     # default half-size of a patrol box around an incident or point
 
 
 @dataclass
@@ -40,6 +43,9 @@ class Focus:
     lat_max: float
     lon_min: float
     lon_max: float
+
+    def contains(self, lat: float, lon: float) -> bool:
+        return self.lat_min <= lat <= self.lat_max and self.lon_min <= lon <= self.lon_max
 
     def as_dict(self) -> dict:
         return {"label": self.label, "lat_min": round(self.lat_min, 6), "lat_max": round(self.lat_max, 6),
@@ -72,12 +78,23 @@ class AreaMixin:
         lon_min, lon_max = sorted((float(lon_min), float(lon_max)))
         lat_min, lat_max = max(a.lat_min, lat_min), min(a.lat_max, lat_max)
         lon_min, lon_max = max(a.lon_min, lon_min), min(a.lon_max, lon_max)
-        min_dlat = MIN_BOX_M / M_PER_DEG_LAT
-        min_dlon = MIN_BOX_M / (M_PER_DEG_LAT * math.cos(math.radians((lat_min + lat_max) / 2)))
+        min_m = MIN_BOX_M * self.cfg.map_scale
+        min_dlat = min_m / M_PER_DEG_LAT
+        min_dlon = min_m / (M_PER_DEG_LAT * math.cos(math.radians((lat_min + lat_max) / 2)))
         if lat_max - lat_min < min_dlat or lon_max - lon_min < min_dlon:
-            raise ValueError(f"the patrol area must lie inside the drone area and be at least {MIN_BOX_M:.0f} m "
+            raise ValueError(f"the patrol area must lie inside the drone area and be at least {min_m:.0f} m "
                              f"wide and high")
         return Focus(label, lat_min, lat_max, lon_min, lon_max)
+
+    def clamp_inside(self, lat: float, lon: float) -> tuple[float, float, bool]:
+        """A point just outside the drone area (up to CLAMP_M) moves to the nearest point on its edge, so a click
+        next to the edge of the map still works. Returns (lat, lon, moved); farther points stay as they are."""
+        a = self.cfg.area
+        clat, clon = min(max(lat, a.lat_min), a.lat_max), min(max(lon, a.lon_min), a.lon_max)
+        if (clat, clon) == (lat, lon):
+            return lat, lon, False
+        off_m = math.hypot((lat - clat) * M_PER_DEG_LAT, (lon - clon) * M_PER_DEG_LAT * math.cos(math.radians(clat)))
+        return (clat, clon, True) if off_m <= CLAMP_M * self.cfg.map_scale else (lat, lon, False)
 
     def _check_inside(self, lat: float, lon: float) -> None:
         a = self.cfg.area
@@ -105,11 +122,13 @@ class AreaMixin:
             lat, lon = (a.lat_min + h, a.lat_max - h), (a.lon_min + w, a.lon_max - w)
         return Focus(direction, lat[0], lat[1], lon[0], lon[1])
 
-    def point_focus(self, lat: float, lon: float, radius_m: float, label: str) -> Focus:
-        """A box of ±radius_m around a point; the point must lie inside the area."""
+    def point_focus(self, lat: float, lon: float, radius_m: float | None, label: str) -> Focus:
+        """A box of ±radius_m (map metres; None = the default) around a point; the point must lie inside the area."""
         self._check_inside(lat, lon)
         a = self.cfg.area
-        radius_m = max(MIN_BOX_M, min(float(radius_m), 2000.0))
+        k = self.cfg.map_scale
+        radius_m = FOCUS_RADIUS_M * k if radius_m is None else float(radius_m)
+        radius_m = max(MIN_BOX_M * k, min(radius_m, 2000.0 * k))
         dlat = radius_m / M_PER_DEG_LAT
         dlon = radius_m / (M_PER_DEG_LAT * math.cos(math.radians(lat)))
         return Focus(label, max(a.lat_min, lat - dlat), min(a.lat_max, lat + dlat),

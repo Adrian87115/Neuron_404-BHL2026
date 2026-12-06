@@ -11,6 +11,13 @@ import {
   riverCenterLng,
   sectorName,
 } from './basemapGeometry';
+import { paintOsm, type OsmBasemap } from './osmBasemap';
+
+/** The real-map cut-out, once loaded: painted over the stylized map. */
+let osm: OsmBasemap | null = null;
+export function setOsmBasemap(map: OsmBasemap | null) {
+  osm = map;
+}
 
 // Google-Maps-like palette.
 const C = {
@@ -344,6 +351,7 @@ export function paintTile(canvas: HTMLCanvasElement, x: number, y: number, z: nu
   drawParks(t);
   drawRiver(t);
   drawArterials(t);
+  if (osm) paintOsm(ctx, osm, z, ox, oy);
   drawSectors(t);
   drawRiverLabels(t);
 }
