@@ -355,4 +355,7 @@ URL and the incidents with their database coordinates, so the model doesn't have
   as `image/jpeg`); the dashboard in headless Chrome shows drones, incidents and the AI ribbon. Reuse of an
   already running Vite dev server.
 - Merge logic, the battery cycle and stdout protection (a stray `print` goes to stderr, not the protocol).
-- **Not tested:** the real JetBrains IDE connection (no IDE in this environment) and real drone photos.
+- JetBrains IDE (IntelliJ IDEA 2026.3 + Air) with `~/.jetbrains/acp.json`: chat, slash commands, free-text
+  tool calling, alerts, `/report` photos and `/plan`, with drones flying in the Unity Warszawa scene and the
+  dashboard steering them (demo recordings).
+- **Not tested:** real drone photos (all photos come from the Unity simulation).
