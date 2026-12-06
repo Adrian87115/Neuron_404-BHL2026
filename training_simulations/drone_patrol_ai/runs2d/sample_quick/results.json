@@ -1,0 +1,2954 @@
+{
+ "final": {
+  "regular": {
+   "area_m2_per_min": 6662.0,
+   "crashes_per_min": 1.625,
+   "crashes": 13,
+   "metres_per_min": 343.83754353353453,
+   "map_explored": 0.7588110403397028,
+   "mean_life_s": 22.857142857142975
+  },
+  "plain_rl": {
+   "area_m2_per_min": 9286.0,
+   "crashes_per_min": 0.0,
+   "crashes": 0,
+   "metres_per_min": 468.048710705357,
+   "map_explored": 0.8959660297239915,
+   "mean_life_s": 60.0
+  },
+  "fly": {
+   "area_m2_per_min": 8744.0,
+   "crashes_per_min": 1.75,
+   "crashes": 14,
+   "metres_per_min": 444.9772875044255,
+   "map_explored": 0.8900212314225053,
+   "mean_life_s": 21.81818181818193
+  },
+  "fly2": {
+   "area_m2_per_min": 9406.0,
+   "crashes_per_min": 0.125,
+   "crashes": 1,
+   "metres_per_min": 475.90028741083614,
+   "map_explored": 0.8636942675159236,
+   "mean_life_s": 53.33333333333384
+  },
+  "teacher": {
+   "area_m2_per_min": 6224.0,
+   "crashes_per_min": 0.0,
+   "crashes": 0,
+   "metres_per_min": 321.528538530563,
+   "map_explored": 0.8301486199575372,
+   "mean_life_s": 60.0
+  }
+ },
+ "by_iteration": {
+  "regular": {
+   "0": {
+    "area_m2_per_min": 6662.0,
+    "crashes_per_min": 1.625,
+    "crashes": 13,
+    "metres_per_min": 343.83754353353453,
+    "map_explored": 0.7588110403397028,
+    "mean_life_s": 22.857142857142975
+   }
+  },
+  "plain_rl": {
+   "0": {
+    "area_m2_per_min": 10.0,
+    "crashes_per_min": 0.0,
+    "crashes": 0,
+    "metres_per_min": 0.25531336453851994,
+    "map_explored": 0.07218683651804671,
+    "mean_life_s": 60.0
+   },
+   "11": {
+    "area_m2_per_min": 5580.0,
+    "crashes_per_min": 0.0,
+    "crashes": 0,
+    "metres_per_min": 299.5730166425302,
+    "map_explored": 0.7125265392781316,
+    "mean_life_s": 60.0
+   },
+   "35": {
+    "area_m2_per_min": 8412.0,
+    "crashes_per_min": 0.0,
+    "crashes": 0,
+    "metres_per_min": 485.561079485016,
+    "map_explored": 0.7906581740976646,
+    "mean_life_s": 60.0
+   },
+   "66": {
+    "area_m2_per_min": 7858.0,
+    "crashes_per_min": 0.0,
+    "crashes": 0,
+    "metres_per_min": 490.17331466991953,
+    "map_explored": 0.7796178343949045,
+    "mean_life_s": 60.0
+   },
+   "105": {
+    "area_m2_per_min": 8374.0,
+    "crashes_per_min": 0.0,
+    "crashes": 0,
+    "metres_per_min": 429.6940775306427,
+    "map_explored": 0.7851380042462845,
+    "mean_life_s": 60.0
+   },
+   "150": {
+    "area_m2_per_min": 9286.0,
+    "crashes_per_min": 0.0,
+    "crashes": 0,
+    "metres_per_min": 468.048710705357,
+    "map_explored": 0.8959660297239915,
+    "mean_life_s": 60.0
+   }
+  },
+  "fly": {
+   "0": {
+    "area_m2_per_min": 10.0,
+    "crashes_per_min": 0.0,
+    "crashes": 0,
+    "metres_per_min": 0.7918367004590476,
+    "map_explored": 0.07218683651804671,
+    "mean_life_s": 60.0
+   },
+   "11": {
+    "area_m2_per_min": 944.0,
+    "crashes_per_min": 1.0,
+    "crashes": 8,
+    "metres_per_min": 46.91602453558227,
+    "map_explored": 0.2908704883227176,
+    "mean_life_s": 30.00000000000021
+   },
+   "35": {
+    "area_m2_per_min": 4700.0,
+    "crashes_per_min": 1.25,
+    "crashes": 10,
+    "metres_per_min": 241.79825922611937,
+    "map_explored": 0.7070063694267515,
+    "mean_life_s": 26.666666666666845
+   },
+   "66": {
+    "area_m2_per_min": 6836.0,
+    "crashes_per_min": 1.625,
+    "crashes": 13,
+    "metres_per_min": 374.2436194318769,
+    "map_explored": 0.8271762208067941,
+    "mean_life_s": 22.85714285714301
+   },
+   "105": {
+    "area_m2_per_min": 8376.0,
+    "crashes_per_min": 1.375,
+    "crashes": 11,
+    "metres_per_min": 433.5617676430746,
+    "map_explored": 0.8819532908704883,
+    "mean_life_s": 25.263157894737002
+   },
+   "150": {
+    "area_m2_per_min": 8744.0,
+    "crashes_per_min": 1.75,
+    "crashes": 14,
+    "metres_per_min": 444.9772875044255,
+    "map_explored": 0.8900212314225053,
+    "mean_life_s": 21.81818181818193
+   }
+  },
+  "fly2": {
+   "0": {
+    "area_m2_per_min": 8.0,
+    "crashes_per_min": 0.0,
+    "crashes": 0,
+    "metres_per_min": 0.16132811214834739,
+    "map_explored": 0.07218683651804671,
+    "mean_life_s": 60.0
+   },
+   "11": {
+    "area_m2_per_min": 2222.0,
+    "crashes_per_min": 0.5,
+    "crashes": 4,
+    "metres_per_min": 113.55362302832644,
+    "map_explored": 0.3834394904458599,
+    "mean_life_s": 40.000000000000306
+   },
+   "35": {
+    "area_m2_per_min": 7682.0,
+    "crashes_per_min": 0.375,
+    "crashes": 3,
+    "metres_per_min": 406.58376737055477,
+    "map_explored": 0.7634819532908705,
+    "mean_life_s": 43.636363636363996
+   },
+   "66": {
+    "area_m2_per_min": 9438.0,
+    "crashes_per_min": 0.25,
+    "crashes": 2,
+    "metres_per_min": 461.20834704505324,
+    "map_explored": 0.8046709129511678,
+    "mean_life_s": 48.00000000000043
+   },
+   "105": {
+    "area_m2_per_min": 9364.0,
+    "crashes_per_min": 0.375,
+    "crashes": 3,
+    "metres_per_min": 469.55819044094903,
+    "map_explored": 0.853927813163482,
+    "mean_life_s": 43.636363636363996
+   },
+   "150": {
+    "area_m2_per_min": 9406.0,
+    "crashes_per_min": 0.125,
+    "crashes": 1,
+    "metres_per_min": 475.90028741083614,
+    "map_explored": 0.8636942675159236,
+    "mean_life_s": 53.33333333333384
+   }
+  },
+  "teacher": {
+   "0": {
+    "area_m2_per_min": 6224.0,
+    "crashes_per_min": 0.0,
+    "crashes": 0,
+    "metres_per_min": 321.528538530563,
+    "map_explored": 0.8301486199575372,
+    "mean_life_s": 60.0
+   }
+  }
+ },
+ "training": {
+  "plain_rl": [
+   {
+    "iter": 1,
+    "reward_per_step": 0.013932526111602783,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 827.34375
+   },
+   {
+    "iter": 2,
+    "reward_per_step": 0.011020527221262455,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 391.40625
+   },
+   {
+    "iter": 3,
+    "reward_per_step": 0.013054000213742256,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 569.53125
+   },
+   {
+    "iter": 4,
+    "reward_per_step": 0.014548788778483868,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 642.1875
+   },
+   {
+    "iter": 5,
+    "reward_per_step": 0.010836657136678696,
+    "crashes_per_min": 1.171875,
+    "area_m2_per_min": 1267.96875
+   },
+   {
+    "iter": 6,
+    "reward_per_step": 0.019597383216023445,
+    "crashes_per_min": 0.43945312499999994,
+    "area_m2_per_min": 1652.34375
+   },
+   {
+    "iter": 7,
+    "reward_per_step": 0.023312801495194435,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 1926.5624999999998
+   },
+   {
+    "iter": 8,
+    "reward_per_step": 0.03169730305671692,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 2854.6875
+   },
+   {
+    "iter": 9,
+    "reward_per_step": 0.03496675193309784,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 3274.21875
+   },
+   {
+    "iter": 10,
+    "reward_per_step": 0.04008540138602257,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 3907.0312499999995
+   },
+   {
+    "iter": 11,
+    "reward_per_step": 0.04273609817028046,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 4082.8124999999995
+   },
+   {
+    "iter": 12,
+    "reward_per_step": 0.04009482264518738,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 3932.8124999999995
+   },
+   {
+    "iter": 13,
+    "reward_per_step": 0.04482390359044075,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 4621.875
+   },
+   {
+    "iter": 14,
+    "reward_per_step": 0.0447307825088501,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 5135.15625
+   },
+   {
+    "iter": 15,
+    "reward_per_step": 0.05464128777384758,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 6201.5625
+   },
+   {
+    "iter": 16,
+    "reward_per_step": 0.054358337074518204,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6067.96875
+   },
+   {
+    "iter": 17,
+    "reward_per_step": 0.04497765004634857,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 4565.625
+   },
+   {
+    "iter": 18,
+    "reward_per_step": 0.03963932767510414,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 4270.3125
+   },
+   {
+    "iter": 19,
+    "reward_per_step": 0.04084768891334534,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 4425.0
+   },
+   {
+    "iter": 20,
+    "reward_per_step": 0.05168486386537552,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 5472.65625
+   },
+   {
+    "iter": 21,
+    "reward_per_step": 0.04746108129620552,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 4816.40625
+   },
+   {
+    "iter": 22,
+    "reward_per_step": 0.059598907828330994,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6487.5
+   },
+   {
+    "iter": 23,
+    "reward_per_step": 0.05961751937866211,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6311.71875
+   },
+   {
+    "iter": 24,
+    "reward_per_step": 0.05191328004002571,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 5371.875
+   },
+   {
+    "iter": 25,
+    "reward_per_step": 0.055766601115465164,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 5765.625
+   },
+   {
+    "iter": 26,
+    "reward_per_step": 0.05762690305709839,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 5723.4375
+   },
+   {
+    "iter": 27,
+    "reward_per_step": 0.056464552879333496,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 5430.46875
+   },
+   {
+    "iter": 28,
+    "reward_per_step": 0.053193818777799606,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 5444.53125
+   },
+   {
+    "iter": 29,
+    "reward_per_step": 0.058816999197006226,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 6459.375
+   },
+   {
+    "iter": 30,
+    "reward_per_step": 0.06095319241285324,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6042.1875
+   },
+   {
+    "iter": 31,
+    "reward_per_step": 0.059718310832977295,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 5988.28125
+   },
+   {
+    "iter": 32,
+    "reward_per_step": 0.060585979372262955,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6098.4375
+   },
+   {
+    "iter": 33,
+    "reward_per_step": 0.058895885944366455,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 5887.5
+   },
+   {
+    "iter": 34,
+    "reward_per_step": 0.05858774855732918,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 5697.65625
+   },
+   {
+    "iter": 35,
+    "reward_per_step": 0.058245059102773666,
+    "crashes_per_min": 0.43945312499999994,
+    "area_m2_per_min": 6194.53125
+   },
+   {
+    "iter": 36,
+    "reward_per_step": 0.06540875136852264,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6853.125
+   },
+   {
+    "iter": 37,
+    "reward_per_step": 0.06496724486351013,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7042.96875
+   },
+   {
+    "iter": 38,
+    "reward_per_step": 0.05617804080247879,
+    "crashes_per_min": 0.43945312499999994,
+    "area_m2_per_min": 5852.34375
+   },
+   {
+    "iter": 39,
+    "reward_per_step": 0.058731235563755035,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 5976.5625
+   },
+   {
+    "iter": 40,
+    "reward_per_step": 0.05980326235294342,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6150.0
+   },
+   {
+    "iter": 41,
+    "reward_per_step": 0.06082236021757126,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6030.46875
+   },
+   {
+    "iter": 42,
+    "reward_per_step": 0.06422986835241318,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6398.4375
+   },
+   {
+    "iter": 43,
+    "reward_per_step": 0.06630580127239227,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 7279.687499999999
+   },
+   {
+    "iter": 44,
+    "reward_per_step": 0.07256217300891876,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7870.312499999999
+   },
+   {
+    "iter": 45,
+    "reward_per_step": 0.06284511834383011,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6792.1875
+   },
+   {
+    "iter": 46,
+    "reward_per_step": 0.06365060806274414,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6367.96875
+   },
+   {
+    "iter": 47,
+    "reward_per_step": 0.06576699763536453,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6970.3125
+   },
+   {
+    "iter": 48,
+    "reward_per_step": 0.06475560367107391,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6710.15625
+   },
+   {
+    "iter": 49,
+    "reward_per_step": 0.06371785700321198,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6396.09375
+   },
+   {
+    "iter": 50,
+    "reward_per_step": 0.06840312480926514,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7242.187499999999
+   },
+   {
+    "iter": 51,
+    "reward_per_step": 0.06878020614385605,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7464.843749999999
+   },
+   {
+    "iter": 52,
+    "reward_per_step": 0.06768441200256348,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7174.218749999999
+   },
+   {
+    "iter": 53,
+    "reward_per_step": 0.06433384120464325,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 6956.25
+   },
+   {
+    "iter": 54,
+    "reward_per_step": 0.0636238306760788,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6360.9375
+   },
+   {
+    "iter": 55,
+    "reward_per_step": 0.06232130527496338,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6283.59375
+   },
+   {
+    "iter": 56,
+    "reward_per_step": 0.059905458241701126,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 6103.125
+   },
+   {
+    "iter": 57,
+    "reward_per_step": 0.07027649134397507,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7577.343749999999
+   },
+   {
+    "iter": 58,
+    "reward_per_step": 0.07008227705955505,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7378.124999999999
+   },
+   {
+    "iter": 59,
+    "reward_per_step": 0.0678633451461792,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6977.34375
+   },
+   {
+    "iter": 60,
+    "reward_per_step": 0.061800748109817505,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6276.5625
+   },
+   {
+    "iter": 61,
+    "reward_per_step": 0.062416303902864456,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6166.40625
+   },
+   {
+    "iter": 62,
+    "reward_per_step": 0.0645371526479721,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6604.6875
+   },
+   {
+    "iter": 63,
+    "reward_per_step": 0.06051970645785332,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6042.1875
+   },
+   {
+    "iter": 64,
+    "reward_per_step": 0.06718564033508301,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6942.1875
+   },
+   {
+    "iter": 65,
+    "reward_per_step": 0.07177770137786865,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7633.593749999999
+   },
+   {
+    "iter": 66,
+    "reward_per_step": 0.06626799702644348,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6939.84375
+   },
+   {
+    "iter": 67,
+    "reward_per_step": 0.06246032565832138,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6142.96875
+   },
+   {
+    "iter": 68,
+    "reward_per_step": 0.06296905875205994,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 6405.46875
+   },
+   {
+    "iter": 69,
+    "reward_per_step": 0.06396055221557617,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6475.78125
+   },
+   {
+    "iter": 70,
+    "reward_per_step": 0.06939265877008438,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7183.593749999999
+   },
+   {
+    "iter": 71,
+    "reward_per_step": 0.06993710994720459,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7396.874999999999
+   },
+   {
+    "iter": 72,
+    "reward_per_step": 0.07246186584234238,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7790.624999999999
+   },
+   {
+    "iter": 73,
+    "reward_per_step": 0.06759893149137497,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6984.375
+   },
+   {
+    "iter": 74,
+    "reward_per_step": 0.06524430215358734,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6998.4375
+   },
+   {
+    "iter": 75,
+    "reward_per_step": 0.06449437886476517,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6705.46875
+   },
+   {
+    "iter": 76,
+    "reward_per_step": 0.06181633844971657,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6337.5
+   },
+   {
+    "iter": 77,
+    "reward_per_step": 0.06402181833982468,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6375.0
+   },
+   {
+    "iter": 78,
+    "reward_per_step": 0.06639198213815689,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6998.4375
+   },
+   {
+    "iter": 79,
+    "reward_per_step": 0.06744315475225449,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6848.4375
+   },
+   {
+    "iter": 80,
+    "reward_per_step": 0.07010125368833542,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7354.687499999999
+   },
+   {
+    "iter": 81,
+    "reward_per_step": 0.0679192990064621,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6944.53125
+   },
+   {
+    "iter": 82,
+    "reward_per_step": 0.07055984437465668,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7300.781249999999
+   },
+   {
+    "iter": 83,
+    "reward_per_step": 0.06901313364505768,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7148.437499999999
+   },
+   {
+    "iter": 84,
+    "reward_per_step": 0.06802111119031906,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6975.0
+   },
+   {
+    "iter": 85,
+    "reward_per_step": 0.06927631795406342,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7385.156249999999
+   },
+   {
+    "iter": 86,
+    "reward_per_step": 0.0708552822470665,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7492.968749999999
+   },
+   {
+    "iter": 87,
+    "reward_per_step": 0.07090569287538528,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7504.687499999999
+   },
+   {
+    "iter": 88,
+    "reward_per_step": 0.06614425778388977,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6581.25
+   },
+   {
+    "iter": 89,
+    "reward_per_step": 0.06948748975992203,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7066.40625
+   },
+   {
+    "iter": 90,
+    "reward_per_step": 0.06692032516002655,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6944.53125
+   },
+   {
+    "iter": 91,
+    "reward_per_step": 0.0658697858452797,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6705.46875
+   },
+   {
+    "iter": 92,
+    "reward_per_step": 0.07032377272844315,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7424.999999999999
+   },
+   {
+    "iter": 93,
+    "reward_per_step": 0.07085828483104706,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7525.781249999999
+   },
+   {
+    "iter": 94,
+    "reward_per_step": 0.07222776859998703,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7521.093749999999
+   },
+   {
+    "iter": 95,
+    "reward_per_step": 0.06904886662960052,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7010.15625
+   },
+   {
+    "iter": 96,
+    "reward_per_step": 0.06896116584539413,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7019.53125
+   },
+   {
+    "iter": 97,
+    "reward_per_step": 0.06591076403856277,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6602.34375
+   },
+   {
+    "iter": 98,
+    "reward_per_step": 0.06952641159296036,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7167.187499999999
+   },
+   {
+    "iter": 99,
+    "reward_per_step": 0.0703401267528534,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7256.249999999999
+   },
+   {
+    "iter": 100,
+    "reward_per_step": 0.07163707166910172,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7483.593749999999
+   },
+   {
+    "iter": 101,
+    "reward_per_step": 0.07069987058639526,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7476.562499999999
+   },
+   {
+    "iter": 102,
+    "reward_per_step": 0.07302568852901459,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7741.406249999999
+   },
+   {
+    "iter": 103,
+    "reward_per_step": 0.07214225828647614,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7563.281249999999
+   },
+   {
+    "iter": 104,
+    "reward_per_step": 0.06836535036563873,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6902.34375
+   },
+   {
+    "iter": 105,
+    "reward_per_step": 0.06408990174531937,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6548.4375
+   },
+   {
+    "iter": 106,
+    "reward_per_step": 0.06608624011278152,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6682.03125
+   },
+   {
+    "iter": 107,
+    "reward_per_step": 0.07127824425697327,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7603.124999999999
+   },
+   {
+    "iter": 108,
+    "reward_per_step": 0.0715283527970314,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7532.812499999999
+   },
+   {
+    "iter": 109,
+    "reward_per_step": 0.07173603773117065,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7485.937499999999
+   },
+   {
+    "iter": 110,
+    "reward_per_step": 0.07169391959905624,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7579.687499999999
+   },
+   {
+    "iter": 111,
+    "reward_per_step": 0.07346075028181076,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7732.031249999999
+   },
+   {
+    "iter": 112,
+    "reward_per_step": 0.06934181600809097,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7108.593749999999
+   },
+   {
+    "iter": 113,
+    "reward_per_step": 0.06758943200111389,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6871.875
+   },
+   {
+    "iter": 114,
+    "reward_per_step": 0.0680784210562706,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7214.062499999999
+   },
+   {
+    "iter": 115,
+    "reward_per_step": 0.07069583237171173,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7591.406249999999
+   },
+   {
+    "iter": 116,
+    "reward_per_step": 0.06878232955932617,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7403.906249999999
+   },
+   {
+    "iter": 117,
+    "reward_per_step": 0.06670045107603073,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7003.125
+   },
+   {
+    "iter": 118,
+    "reward_per_step": 0.07173451781272888,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7420.312499999999
+   },
+   {
+    "iter": 119,
+    "reward_per_step": 0.07023484259843826,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7223.437499999999
+   },
+   {
+    "iter": 120,
+    "reward_per_step": 0.07172486186027527,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7481.249999999999
+   },
+   {
+    "iter": 121,
+    "reward_per_step": 0.07005500048398972,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7204.687499999999
+   },
+   {
+    "iter": 122,
+    "reward_per_step": 0.07258579134941101,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7652.343749999999
+   },
+   {
+    "iter": 123,
+    "reward_per_step": 0.07039351016283035,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7434.374999999999
+   },
+   {
+    "iter": 124,
+    "reward_per_step": 0.06332846730947495,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6447.65625
+   },
+   {
+    "iter": 125,
+    "reward_per_step": 0.06465987861156464,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6675.0
+   },
+   {
+    "iter": 126,
+    "reward_per_step": 0.06546490639448166,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6677.34375
+   },
+   {
+    "iter": 127,
+    "reward_per_step": 0.06923068314790726,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7061.71875
+   },
+   {
+    "iter": 128,
+    "reward_per_step": 0.06987017393112183,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7368.749999999999
+   },
+   {
+    "iter": 129,
+    "reward_per_step": 0.07031267136335373,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7331.249999999999
+   },
+   {
+    "iter": 130,
+    "reward_per_step": 0.0679474025964737,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7129.687499999999
+   },
+   {
+    "iter": 131,
+    "reward_per_step": 0.06990276277065277,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7132.031249999999
+   },
+   {
+    "iter": 132,
+    "reward_per_step": 0.06745011359453201,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6902.34375
+   },
+   {
+    "iter": 133,
+    "reward_per_step": 0.06932929158210754,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7312.499999999999
+   },
+   {
+    "iter": 134,
+    "reward_per_step": 0.07055452466011047,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7420.312499999999
+   },
+   {
+    "iter": 135,
+    "reward_per_step": 0.07192505151033401,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7560.937499999999
+   },
+   {
+    "iter": 136,
+    "reward_per_step": 0.07300452142953873,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7757.812499999999
+   },
+   {
+    "iter": 137,
+    "reward_per_step": 0.07271681725978851,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7720.312499999999
+   },
+   {
+    "iter": 138,
+    "reward_per_step": 0.06784345954656601,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7007.8125
+   },
+   {
+    "iter": 139,
+    "reward_per_step": 0.06809596717357635,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7005.46875
+   },
+   {
+    "iter": 140,
+    "reward_per_step": 0.07145826518535614,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7464.843749999999
+   },
+   {
+    "iter": 141,
+    "reward_per_step": 0.0709555372595787,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7349.999999999999
+   },
+   {
+    "iter": 142,
+    "reward_per_step": 0.07273831963539124,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7582.031249999999
+   },
+   {
+    "iter": 143,
+    "reward_per_step": 0.07197924703359604,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7732.031249999999
+   },
+   {
+    "iter": 144,
+    "reward_per_step": 0.07170497626066208,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7450.781249999999
+   },
+   {
+    "iter": 145,
+    "reward_per_step": 0.06716836988925934,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6972.65625
+   },
+   {
+    "iter": 146,
+    "reward_per_step": 0.0682317391037941,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7199.999999999999
+   },
+   {
+    "iter": 147,
+    "reward_per_step": 0.07020382583141327,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7134.374999999999
+   },
+   {
+    "iter": 148,
+    "reward_per_step": 0.07172617316246033,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7483.593749999999
+   },
+   {
+    "iter": 149,
+    "reward_per_step": 0.07067452371120453,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7528.124999999999
+   },
+   {
+    "iter": 150,
+    "reward_per_step": 0.07413867861032486,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7802.343749999999
+   }
+  ],
+  "fly": [
+   {
+    "iter": 1,
+    "reward_per_step": 0.013738052919507027,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 806.25
+   },
+   {
+    "iter": 2,
+    "reward_per_step": 0.010354981757700443,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 475.78124999999994
+   },
+   {
+    "iter": 3,
+    "reward_per_step": 0.012928212061524391,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 527.34375
+   },
+   {
+    "iter": 4,
+    "reward_per_step": 0.010257121175527573,
+    "crashes_per_min": 0.43945312499999994,
+    "area_m2_per_min": 442.96874999999994
+   },
+   {
+    "iter": 5,
+    "reward_per_step": 0.010724359191954136,
+    "crashes_per_min": 0.5859375,
+    "area_m2_per_min": 670.3125
+   },
+   {
+    "iter": 6,
+    "reward_per_step": 0.008379990234971046,
+    "crashes_per_min": 0.8789062499999999,
+    "area_m2_per_min": 700.78125
+   },
+   {
+    "iter": 7,
+    "reward_per_step": 0.009774265810847282,
+    "crashes_per_min": 0.732421875,
+    "area_m2_per_min": 738.28125
+   },
+   {
+    "iter": 8,
+    "reward_per_step": 0.015277666039764881,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 1042.96875
+   },
+   {
+    "iter": 9,
+    "reward_per_step": 0.012626937590539455,
+    "crashes_per_min": 0.5859375,
+    "area_m2_per_min": 878.90625
+   },
+   {
+    "iter": 10,
+    "reward_per_step": 0.015365498140454292,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 799.21875
+   },
+   {
+    "iter": 11,
+    "reward_per_step": 0.014786209911108017,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 735.9375
+   },
+   {
+    "iter": 12,
+    "reward_per_step": 0.010259054601192474,
+    "crashes_per_min": 0.732421875,
+    "area_m2_per_min": 775.78125
+   },
+   {
+    "iter": 13,
+    "reward_per_step": 0.014097167178988457,
+    "crashes_per_min": 0.43945312499999994,
+    "area_m2_per_min": 869.53125
+   },
+   {
+    "iter": 14,
+    "reward_per_step": 0.013956516981124878,
+    "crashes_per_min": 0.5859375,
+    "area_m2_per_min": 1061.71875
+   },
+   {
+    "iter": 15,
+    "reward_per_step": 0.013570504263043404,
+    "crashes_per_min": 0.8789062499999999,
+    "area_m2_per_min": 1326.5625
+   },
+   {
+    "iter": 16,
+    "reward_per_step": 0.012004891410470009,
+    "crashes_per_min": 1.025390625,
+    "area_m2_per_min": 1204.6875
+   },
+   {
+    "iter": 17,
+    "reward_per_step": 0.01505825575441122,
+    "crashes_per_min": 0.5859375,
+    "area_m2_per_min": 1188.28125
+   },
+   {
+    "iter": 18,
+    "reward_per_step": 0.018728310242295265,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 1256.25
+   },
+   {
+    "iter": 19,
+    "reward_per_step": 0.01384413056075573,
+    "crashes_per_min": 0.8789062499999999,
+    "area_m2_per_min": 1235.15625
+   },
+   {
+    "iter": 20,
+    "reward_per_step": 0.01631653495132923,
+    "crashes_per_min": 0.8789062499999999,
+    "area_m2_per_min": 1607.8125
+   },
+   {
+    "iter": 21,
+    "reward_per_step": 0.017450088635087013,
+    "crashes_per_min": 0.8789062499999999,
+    "area_m2_per_min": 1673.4375
+   },
+   {
+    "iter": 22,
+    "reward_per_step": 0.02011648193001747,
+    "crashes_per_min": 0.732421875,
+    "area_m2_per_min": 1893.7499999999998
+   },
+   {
+    "iter": 23,
+    "reward_per_step": 0.010850050486624241,
+    "crashes_per_min": 1.9042968749999998,
+    "area_m2_per_min": 1889.0624999999998
+   },
+   {
+    "iter": 24,
+    "reward_per_step": 0.015035377815365791,
+    "crashes_per_min": 1.46484375,
+    "area_m2_per_min": 1931.2499999999998
+   },
+   {
+    "iter": 25,
+    "reward_per_step": 0.021865319460630417,
+    "crashes_per_min": 0.8789062499999999,
+    "area_m2_per_min": 2196.09375
+   },
+   {
+    "iter": 26,
+    "reward_per_step": 0.016863610595464706,
+    "crashes_per_min": 1.7578124999999998,
+    "area_m2_per_min": 2453.90625
+   },
+   {
+    "iter": 27,
+    "reward_per_step": 0.020831916481256485,
+    "crashes_per_min": 1.46484375,
+    "area_m2_per_min": 2704.6875
+   },
+   {
+    "iter": 28,
+    "reward_per_step": 0.021483685821294785,
+    "crashes_per_min": 1.611328125,
+    "area_m2_per_min": 2894.53125
+   },
+   {
+    "iter": 29,
+    "reward_per_step": 0.026388240978121758,
+    "crashes_per_min": 0.732421875,
+    "area_m2_per_min": 2575.78125
+   },
+   {
+    "iter": 30,
+    "reward_per_step": 0.025711990892887115,
+    "crashes_per_min": 0.8789062499999999,
+    "area_m2_per_min": 2657.8125
+   },
+   {
+    "iter": 31,
+    "reward_per_step": 0.028029119595885277,
+    "crashes_per_min": 0.732421875,
+    "area_m2_per_min": 2777.34375
+   },
+   {
+    "iter": 32,
+    "reward_per_step": 0.0334528423845768,
+    "crashes_per_min": 0.43945312499999994,
+    "area_m2_per_min": 3089.0625
+   },
+   {
+    "iter": 33,
+    "reward_per_step": 0.023196613416075706,
+    "crashes_per_min": 1.611328125,
+    "area_m2_per_min": 3035.15625
+   },
+   {
+    "iter": 34,
+    "reward_per_step": 0.03319988772273064,
+    "crashes_per_min": 0.732421875,
+    "area_m2_per_min": 3325.78125
+   },
+   {
+    "iter": 35,
+    "reward_per_step": 0.03490345925092697,
+    "crashes_per_min": 0.8789062499999999,
+    "area_m2_per_min": 3677.3437499999995
+   },
+   {
+    "iter": 36,
+    "reward_per_step": 0.030097879469394684,
+    "crashes_per_min": 1.611328125,
+    "area_m2_per_min": 3895.3124999999995
+   },
+   {
+    "iter": 37,
+    "reward_per_step": 0.03812095895409584,
+    "crashes_per_min": 0.5859375,
+    "area_m2_per_min": 3789.8437499999995
+   },
+   {
+    "iter": 38,
+    "reward_per_step": 0.031515274196863174,
+    "crashes_per_min": 1.171875,
+    "area_m2_per_min": 3539.0625
+   },
+   {
+    "iter": 39,
+    "reward_per_step": 0.026848211884498596,
+    "crashes_per_min": 1.7578124999999998,
+    "area_m2_per_min": 3473.4375
+   },
+   {
+    "iter": 40,
+    "reward_per_step": 0.032222673296928406,
+    "crashes_per_min": 1.171875,
+    "area_m2_per_min": 3625.7812499999995
+   },
+   {
+    "iter": 41,
+    "reward_per_step": 0.02806692011654377,
+    "crashes_per_min": 1.46484375,
+    "area_m2_per_min": 3379.6875
+   },
+   {
+    "iter": 42,
+    "reward_per_step": 0.030959628522396088,
+    "crashes_per_min": 1.318359375,
+    "area_m2_per_min": 3492.1875
+   },
+   {
+    "iter": 43,
+    "reward_per_step": 0.03805629536509514,
+    "crashes_per_min": 0.43945312499999994,
+    "area_m2_per_min": 3632.8124999999995
+   },
+   {
+    "iter": 44,
+    "reward_per_step": 0.029052920639514923,
+    "crashes_per_min": 1.7578124999999998,
+    "area_m2_per_min": 3902.3437499999995
+   },
+   {
+    "iter": 45,
+    "reward_per_step": 0.027879493311047554,
+    "crashes_per_min": 2.05078125,
+    "area_m2_per_min": 3996.0937499999995
+   },
+   {
+    "iter": 46,
+    "reward_per_step": 0.039266183972358704,
+    "crashes_per_min": 1.025390625,
+    "area_m2_per_min": 4399.21875
+   },
+   {
+    "iter": 47,
+    "reward_per_step": 0.03760773688554764,
+    "crashes_per_min": 1.46484375,
+    "area_m2_per_min": 4589.0625
+   },
+   {
+    "iter": 48,
+    "reward_per_step": 0.03717876598238945,
+    "crashes_per_min": 1.46484375,
+    "area_m2_per_min": 4497.65625
+   },
+   {
+    "iter": 49,
+    "reward_per_step": 0.04298928380012512,
+    "crashes_per_min": 0.732421875,
+    "area_m2_per_min": 4483.59375
+   },
+   {
+    "iter": 50,
+    "reward_per_step": 0.0338984839618206,
+    "crashes_per_min": 1.7578124999999998,
+    "area_m2_per_min": 4345.3125
+   },
+   {
+    "iter": 51,
+    "reward_per_step": 0.041946519166231155,
+    "crashes_per_min": 1.171875,
+    "area_m2_per_min": 4851.5625
+   },
+   {
+    "iter": 52,
+    "reward_per_step": 0.04125640168786049,
+    "crashes_per_min": 1.46484375,
+    "area_m2_per_min": 4985.15625
+   },
+   {
+    "iter": 53,
+    "reward_per_step": 0.03856927156448364,
+    "crashes_per_min": 1.7578124999999998,
+    "area_m2_per_min": 5057.8125
+   },
+   {
+    "iter": 54,
+    "reward_per_step": 0.03881851211190224,
+    "crashes_per_min": 1.611328125,
+    "area_m2_per_min": 4853.90625
+   },
+   {
+    "iter": 55,
+    "reward_per_step": 0.04435955360531807,
+    "crashes_per_min": 0.8789062499999999,
+    "area_m2_per_min": 4715.625
+   },
+   {
+    "iter": 56,
+    "reward_per_step": 0.04578506201505661,
+    "crashes_per_min": 0.8789062499999999,
+    "area_m2_per_min": 4954.6875
+   },
+   {
+    "iter": 57,
+    "reward_per_step": 0.04096496105194092,
+    "crashes_per_min": 1.611328125,
+    "area_m2_per_min": 5177.34375
+   },
+   {
+    "iter": 58,
+    "reward_per_step": 0.048370134085416794,
+    "crashes_per_min": 0.8789062499999999,
+    "area_m2_per_min": 5296.875
+   },
+   {
+    "iter": 59,
+    "reward_per_step": 0.04876090586185455,
+    "crashes_per_min": 0.8789062499999999,
+    "area_m2_per_min": 5341.40625
+   },
+   {
+    "iter": 60,
+    "reward_per_step": 0.04545506834983826,
+    "crashes_per_min": 1.318359375,
+    "area_m2_per_min": 5364.84375
+   },
+   {
+    "iter": 61,
+    "reward_per_step": 0.04689537361264229,
+    "crashes_per_min": 1.025390625,
+    "area_m2_per_min": 5158.59375
+   },
+   {
+    "iter": 62,
+    "reward_per_step": 0.04048287868499756,
+    "crashes_per_min": 2.05078125,
+    "area_m2_per_min": 5479.6875
+   },
+   {
+    "iter": 63,
+    "reward_per_step": 0.050201043486595154,
+    "crashes_per_min": 0.8789062499999999,
+    "area_m2_per_min": 5475.0
+   },
+   {
+    "iter": 64,
+    "reward_per_step": 0.04689645767211914,
+    "crashes_per_min": 1.318359375,
+    "area_m2_per_min": 5489.0625
+   },
+   {
+    "iter": 65,
+    "reward_per_step": 0.0453982949256897,
+    "crashes_per_min": 1.9042968749999998,
+    "area_m2_per_min": 6014.0625
+   },
+   {
+    "iter": 66,
+    "reward_per_step": 0.04888257756829262,
+    "crashes_per_min": 1.171875,
+    "area_m2_per_min": 5585.15625
+   },
+   {
+    "iter": 67,
+    "reward_per_step": 0.0478435754776001,
+    "crashes_per_min": 1.46484375,
+    "area_m2_per_min": 5814.84375
+   },
+   {
+    "iter": 68,
+    "reward_per_step": 0.04831794649362564,
+    "crashes_per_min": 1.46484375,
+    "area_m2_per_min": 5899.21875
+   },
+   {
+    "iter": 69,
+    "reward_per_step": 0.05284237861633301,
+    "crashes_per_min": 1.025390625,
+    "area_m2_per_min": 5948.4375
+   },
+   {
+    "iter": 70,
+    "reward_per_step": 0.04756183922290802,
+    "crashes_per_min": 1.611328125,
+    "area_m2_per_min": 5903.90625
+   },
+   {
+    "iter": 71,
+    "reward_per_step": 0.04993101581931114,
+    "crashes_per_min": 1.46484375,
+    "area_m2_per_min": 6072.65625
+   },
+   {
+    "iter": 72,
+    "reward_per_step": 0.046095263212919235,
+    "crashes_per_min": 1.9042968749999998,
+    "area_m2_per_min": 6075.0
+   },
+   {
+    "iter": 73,
+    "reward_per_step": 0.05806681886315346,
+    "crashes_per_min": 0.8789062499999999,
+    "area_m2_per_min": 6628.125
+   },
+   {
+    "iter": 74,
+    "reward_per_step": 0.050322748720645905,
+    "crashes_per_min": 1.46484375,
+    "area_m2_per_min": 6110.15625
+   },
+   {
+    "iter": 75,
+    "reward_per_step": 0.05378454178571701,
+    "crashes_per_min": 1.025390625,
+    "area_m2_per_min": 6053.90625
+   },
+   {
+    "iter": 76,
+    "reward_per_step": 0.05107923597097397,
+    "crashes_per_min": 1.46484375,
+    "area_m2_per_min": 6213.28125
+   },
+   {
+    "iter": 77,
+    "reward_per_step": 0.044943537563085556,
+    "crashes_per_min": 2.05078125,
+    "area_m2_per_min": 6030.46875
+   },
+   {
+    "iter": 78,
+    "reward_per_step": 0.04918207228183746,
+    "crashes_per_min": 1.611328125,
+    "area_m2_per_min": 6091.40625
+   },
+   {
+    "iter": 79,
+    "reward_per_step": 0.05129489675164223,
+    "crashes_per_min": 1.318359375,
+    "area_m2_per_min": 6056.25
+   },
+   {
+    "iter": 80,
+    "reward_per_step": 0.053920064121484756,
+    "crashes_per_min": 1.025390625,
+    "area_m2_per_min": 6056.25
+   },
+   {
+    "iter": 81,
+    "reward_per_step": 0.05050155892968178,
+    "crashes_per_min": 1.46484375,
+    "area_m2_per_min": 6105.46875
+   },
+   {
+    "iter": 82,
+    "reward_per_step": 0.05118492618203163,
+    "crashes_per_min": 1.611328125,
+    "area_m2_per_min": 6431.25
+   },
+   {
+    "iter": 83,
+    "reward_per_step": 0.05511865019798279,
+    "crashes_per_min": 0.732421875,
+    "area_m2_per_min": 5814.84375
+   },
+   {
+    "iter": 84,
+    "reward_per_step": 0.05315053090453148,
+    "crashes_per_min": 1.171875,
+    "area_m2_per_min": 6084.375
+   },
+   {
+    "iter": 85,
+    "reward_per_step": 0.0595615990459919,
+    "crashes_per_min": 0.5859375,
+    "area_m2_per_min": 6370.3125
+   },
+   {
+    "iter": 86,
+    "reward_per_step": 0.05647454410791397,
+    "crashes_per_min": 0.8789062499999999,
+    "area_m2_per_min": 6229.6875
+   },
+   {
+    "iter": 87,
+    "reward_per_step": 0.058825574815273285,
+    "crashes_per_min": 0.732421875,
+    "area_m2_per_min": 6367.96875
+   },
+   {
+    "iter": 88,
+    "reward_per_step": 0.05881456285715103,
+    "crashes_per_min": 0.732421875,
+    "area_m2_per_min": 6372.65625
+   },
+   {
+    "iter": 89,
+    "reward_per_step": 0.059379078447818756,
+    "crashes_per_min": 0.732421875,
+    "area_m2_per_min": 6494.53125
+   },
+   {
+    "iter": 90,
+    "reward_per_step": 0.05035088583827019,
+    "crashes_per_min": 1.611328125,
+    "area_m2_per_min": 6236.71875
+   },
+   {
+    "iter": 91,
+    "reward_per_step": 0.05621727183461189,
+    "crashes_per_min": 1.025390625,
+    "area_m2_per_min": 6370.3125
+   },
+   {
+    "iter": 92,
+    "reward_per_step": 0.05338962376117706,
+    "crashes_per_min": 1.171875,
+    "area_m2_per_min": 6086.71875
+   },
+   {
+    "iter": 93,
+    "reward_per_step": 0.05734474956989288,
+    "crashes_per_min": 0.732421875,
+    "area_m2_per_min": 6089.0625
+   },
+   {
+    "iter": 94,
+    "reward_per_step": 0.05383923649787903,
+    "crashes_per_min": 1.318359375,
+    "area_m2_per_min": 6421.875
+   },
+   {
+    "iter": 95,
+    "reward_per_step": 0.05224534869194031,
+    "crashes_per_min": 1.611328125,
+    "area_m2_per_min": 6492.1875
+   },
+   {
+    "iter": 96,
+    "reward_per_step": 0.0613403245806694,
+    "crashes_per_min": 0.732421875,
+    "area_m2_per_min": 6813.28125
+   },
+   {
+    "iter": 97,
+    "reward_per_step": 0.057492755353450775,
+    "crashes_per_min": 1.025390625,
+    "area_m2_per_min": 6517.96875
+   },
+   {
+    "iter": 98,
+    "reward_per_step": 0.05619193613529205,
+    "crashes_per_min": 0.8789062499999999,
+    "area_m2_per_min": 6135.9375
+   },
+   {
+    "iter": 99,
+    "reward_per_step": 0.06206822767853737,
+    "crashes_per_min": 0.43945312499999994,
+    "area_m2_per_min": 6496.875
+   },
+   {
+    "iter": 100,
+    "reward_per_step": 0.06241583824157715,
+    "crashes_per_min": 0.43945312499999994,
+    "area_m2_per_min": 6607.03125
+   },
+   {
+    "iter": 101,
+    "reward_per_step": 0.051020070910453796,
+    "crashes_per_min": 1.611328125,
+    "area_m2_per_min": 6339.84375
+   },
+   {
+    "iter": 102,
+    "reward_per_step": 0.05726834014058113,
+    "crashes_per_min": 1.025390625,
+    "area_m2_per_min": 6466.40625
+   },
+   {
+    "iter": 103,
+    "reward_per_step": 0.055884428322315216,
+    "crashes_per_min": 1.171875,
+    "area_m2_per_min": 6457.03125
+   },
+   {
+    "iter": 104,
+    "reward_per_step": 0.0585373118519783,
+    "crashes_per_min": 0.8789062499999999,
+    "area_m2_per_min": 6564.84375
+   },
+   {
+    "iter": 105,
+    "reward_per_step": 0.051289331167936325,
+    "crashes_per_min": 1.611328125,
+    "area_m2_per_min": 6300.0
+   },
+   {
+    "iter": 106,
+    "reward_per_step": 0.05781176686286926,
+    "crashes_per_min": 1.025390625,
+    "area_m2_per_min": 6550.78125
+   },
+   {
+    "iter": 107,
+    "reward_per_step": 0.053473055362701416,
+    "crashes_per_min": 1.611328125,
+    "area_m2_per_min": 6616.40625
+   },
+   {
+    "iter": 108,
+    "reward_per_step": 0.05841241031885147,
+    "crashes_per_min": 0.732421875,
+    "area_m2_per_min": 6229.6875
+   },
+   {
+    "iter": 109,
+    "reward_per_step": 0.05086425691843033,
+    "crashes_per_min": 1.7578124999999998,
+    "area_m2_per_min": 6475.78125
+   },
+   {
+    "iter": 110,
+    "reward_per_step": 0.05712761729955673,
+    "crashes_per_min": 1.025390625,
+    "area_m2_per_min": 6431.25
+   },
+   {
+    "iter": 111,
+    "reward_per_step": 0.05076362565159798,
+    "crashes_per_min": 1.7578124999999998,
+    "area_m2_per_min": 6365.625
+   },
+   {
+    "iter": 112,
+    "reward_per_step": 0.056374043226242065,
+    "crashes_per_min": 1.318359375,
+    "area_m2_per_min": 6771.09375
+   },
+   {
+    "iter": 113,
+    "reward_per_step": 0.05049106478691101,
+    "crashes_per_min": 1.611328125,
+    "area_m2_per_min": 6072.65625
+   },
+   {
+    "iter": 114,
+    "reward_per_step": 0.05378449335694313,
+    "crashes_per_min": 1.318359375,
+    "area_m2_per_min": 6325.78125
+   },
+   {
+    "iter": 115,
+    "reward_per_step": 0.062335580587387085,
+    "crashes_per_min": 0.43945312499999994,
+    "area_m2_per_min": 6473.4375
+   },
+   {
+    "iter": 116,
+    "reward_per_step": 0.05775932967662811,
+    "crashes_per_min": 1.025390625,
+    "area_m2_per_min": 6555.46875
+   },
+   {
+    "iter": 117,
+    "reward_per_step": 0.05190280079841614,
+    "crashes_per_min": 1.46484375,
+    "area_m2_per_min": 6168.75
+   },
+   {
+    "iter": 118,
+    "reward_per_step": 0.055885352194309235,
+    "crashes_per_min": 1.025390625,
+    "area_m2_per_min": 6161.71875
+   },
+   {
+    "iter": 119,
+    "reward_per_step": 0.04252175614237785,
+    "crashes_per_min": 2.490234375,
+    "area_m2_per_min": 5974.21875
+   },
+   {
+    "iter": 120,
+    "reward_per_step": 0.050255727022886276,
+    "crashes_per_min": 1.7578124999999998,
+    "area_m2_per_min": 6351.5625
+   },
+   {
+    "iter": 121,
+    "reward_per_step": 0.05114118754863739,
+    "crashes_per_min": 1.9042968749999998,
+    "area_m2_per_min": 6696.09375
+   },
+   {
+    "iter": 122,
+    "reward_per_step": 0.06078719347715378,
+    "crashes_per_min": 0.732421875,
+    "area_m2_per_min": 6693.75
+   },
+   {
+    "iter": 123,
+    "reward_per_step": 0.052268579602241516,
+    "crashes_per_min": 1.9042968749999998,
+    "area_m2_per_min": 6839.0625
+   },
+   {
+    "iter": 124,
+    "reward_per_step": 0.055201560258865356,
+    "crashes_per_min": 1.318359375,
+    "area_m2_per_min": 6461.71875
+   },
+   {
+    "iter": 125,
+    "reward_per_step": 0.043426789343357086,
+    "crashes_per_min": 2.490234375,
+    "area_m2_per_min": 6229.6875
+   },
+   {
+    "iter": 126,
+    "reward_per_step": 0.04535924270749092,
+    "crashes_per_min": 2.197265625,
+    "area_m2_per_min": 6133.59375
+   },
+   {
+    "iter": 127,
+    "reward_per_step": 0.04783090576529503,
+    "crashes_per_min": 2.05078125,
+    "area_m2_per_min": 6257.8125
+   },
+   {
+    "iter": 128,
+    "reward_per_step": 0.05459938198328018,
+    "crashes_per_min": 1.46484375,
+    "area_m2_per_min": 6658.59375
+   },
+   {
+    "iter": 129,
+    "reward_per_step": 0.058063432574272156,
+    "crashes_per_min": 1.025390625,
+    "area_m2_per_min": 6569.53125
+   },
+   {
+    "iter": 130,
+    "reward_per_step": 0.051842864602804184,
+    "crashes_per_min": 1.611328125,
+    "area_m2_per_min": 6304.6875
+   },
+   {
+    "iter": 131,
+    "reward_per_step": 0.05701041221618652,
+    "crashes_per_min": 1.025390625,
+    "area_m2_per_min": 6365.625
+   },
+   {
+    "iter": 132,
+    "reward_per_step": 0.04865448549389839,
+    "crashes_per_min": 1.9042968749999998,
+    "area_m2_per_min": 6274.21875
+   },
+   {
+    "iter": 133,
+    "reward_per_step": 0.05711359530687332,
+    "crashes_per_min": 1.171875,
+    "area_m2_per_min": 6628.125
+   },
+   {
+    "iter": 134,
+    "reward_per_step": 0.0589921772480011,
+    "crashes_per_min": 0.8789062499999999,
+    "area_m2_per_min": 6473.4375
+   },
+   {
+    "iter": 135,
+    "reward_per_step": 0.05236707627773285,
+    "crashes_per_min": 1.318359375,
+    "area_m2_per_min": 5997.65625
+   },
+   {
+    "iter": 136,
+    "reward_per_step": 0.05821904540061951,
+    "crashes_per_min": 0.8789062499999999,
+    "area_m2_per_min": 6309.375
+   },
+   {
+    "iter": 137,
+    "reward_per_step": 0.05832930654287338,
+    "crashes_per_min": 1.025390625,
+    "area_m2_per_min": 6649.21875
+   },
+   {
+    "iter": 138,
+    "reward_per_step": 0.056486666202545166,
+    "crashes_per_min": 1.171875,
+    "area_m2_per_min": 6496.875
+   },
+   {
+    "iter": 139,
+    "reward_per_step": 0.05128192529082298,
+    "crashes_per_min": 1.611328125,
+    "area_m2_per_min": 6175.78125
+   },
+   {
+    "iter": 140,
+    "reward_per_step": 0.056768208742141724,
+    "crashes_per_min": 1.171875,
+    "area_m2_per_min": 6583.59375
+   },
+   {
+    "iter": 141,
+    "reward_per_step": 0.05660099908709526,
+    "crashes_per_min": 1.171875,
+    "area_m2_per_min": 6503.90625
+   },
+   {
+    "iter": 142,
+    "reward_per_step": 0.05102629214525223,
+    "crashes_per_min": 1.9042968749999998,
+    "area_m2_per_min": 6609.375
+   },
+   {
+    "iter": 143,
+    "reward_per_step": 0.05614729970693588,
+    "crashes_per_min": 1.46484375,
+    "area_m2_per_min": 6841.40625
+   },
+   {
+    "iter": 144,
+    "reward_per_step": 0.048990391194820404,
+    "crashes_per_min": 2.05078125,
+    "area_m2_per_min": 6459.375
+   },
+   {
+    "iter": 145,
+    "reward_per_step": 0.049937162548303604,
+    "crashes_per_min": 2.05078125,
+    "area_m2_per_min": 6616.40625
+   },
+   {
+    "iter": 146,
+    "reward_per_step": 0.06026601791381836,
+    "crashes_per_min": 1.025390625,
+    "area_m2_per_min": 6841.40625
+   },
+   {
+    "iter": 147,
+    "reward_per_step": 0.054550107568502426,
+    "crashes_per_min": 1.611328125,
+    "area_m2_per_min": 6787.5
+   },
+   {
+    "iter": 148,
+    "reward_per_step": 0.054534997791051865,
+    "crashes_per_min": 1.7578124999999998,
+    "area_m2_per_min": 7014.84375
+   },
+   {
+    "iter": 149,
+    "reward_per_step": 0.05622271075844765,
+    "crashes_per_min": 1.46484375,
+    "area_m2_per_min": 6874.21875
+   },
+   {
+    "iter": 150,
+    "reward_per_step": 0.058531295508146286,
+    "crashes_per_min": 1.318359375,
+    "area_m2_per_min": 7028.90625
+   }
+  ],
+  "fly2": [
+   {
+    "iter": 1,
+    "reward_per_step": 0.013793551363050938,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 780.46875
+   },
+   {
+    "iter": 2,
+    "reward_per_step": 0.012269183062016964,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 468.74999999999994
+   },
+   {
+    "iter": 3,
+    "reward_per_step": 0.01292750146239996,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 581.25
+   },
+   {
+    "iter": 4,
+    "reward_per_step": 0.009328847751021385,
+    "crashes_per_min": 0.5859375,
+    "area_m2_per_min": 492.18749999999994
+   },
+   {
+    "iter": 5,
+    "reward_per_step": 0.010630665346980095,
+    "crashes_per_min": 0.732421875,
+    "area_m2_per_min": 867.1875
+   },
+   {
+    "iter": 6,
+    "reward_per_step": 0.01382058672606945,
+    "crashes_per_min": 0.43945312499999994,
+    "area_m2_per_min": 923.4374999999999
+   },
+   {
+    "iter": 7,
+    "reward_per_step": 0.01128300093114376,
+    "crashes_per_min": 0.8789062499999999,
+    "area_m2_per_min": 1064.0625
+   },
+   {
+    "iter": 8,
+    "reward_per_step": 0.016983982175588608,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 1110.9375
+   },
+   {
+    "iter": 9,
+    "reward_per_step": 0.016068849712610245,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 1113.28125
+   },
+   {
+    "iter": 10,
+    "reward_per_step": 0.01294398307800293,
+    "crashes_per_min": 0.732421875,
+    "area_m2_per_min": 1136.71875
+   },
+   {
+    "iter": 11,
+    "reward_per_step": 0.0222336295992136,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 1661.71875
+   },
+   {
+    "iter": 12,
+    "reward_per_step": 0.017020605504512787,
+    "crashes_per_min": 0.8789062499999999,
+    "area_m2_per_min": 1717.96875
+   },
+   {
+    "iter": 13,
+    "reward_per_step": 0.022279391065239906,
+    "crashes_per_min": 0.5859375,
+    "area_m2_per_min": 2146.875
+   },
+   {
+    "iter": 14,
+    "reward_per_step": 0.026615437120199203,
+    "crashes_per_min": 0.43945312499999994,
+    "area_m2_per_min": 2557.03125
+   },
+   {
+    "iter": 15,
+    "reward_per_step": 0.025248177349567413,
+    "crashes_per_min": 1.46484375,
+    "area_m2_per_min": 3314.0625
+   },
+   {
+    "iter": 16,
+    "reward_per_step": 0.02981693297624588,
+    "crashes_per_min": 1.025390625,
+    "area_m2_per_min": 3515.625
+   },
+   {
+    "iter": 17,
+    "reward_per_step": 0.033687885850667953,
+    "crashes_per_min": 0.43945312499999994,
+    "area_m2_per_min": 3386.71875
+   },
+   {
+    "iter": 18,
+    "reward_per_step": 0.035644423216581345,
+    "crashes_per_min": 0.43945312499999994,
+    "area_m2_per_min": 3621.0937499999995
+   },
+   {
+    "iter": 19,
+    "reward_per_step": 0.03495306521654129,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 3424.21875
+   },
+   {
+    "iter": 20,
+    "reward_per_step": 0.0387648306787014,
+    "crashes_per_min": 0.43945312499999994,
+    "area_m2_per_min": 4127.34375
+   },
+   {
+    "iter": 21,
+    "reward_per_step": 0.043251048773527145,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 4300.78125
+   },
+   {
+    "iter": 22,
+    "reward_per_step": 0.04132159799337387,
+    "crashes_per_min": 0.732421875,
+    "area_m2_per_min": 4589.0625
+   },
+   {
+    "iter": 23,
+    "reward_per_step": 0.040657177567481995,
+    "crashes_per_min": 0.732421875,
+    "area_m2_per_min": 4671.09375
+   },
+   {
+    "iter": 24,
+    "reward_per_step": 0.04056878387928009,
+    "crashes_per_min": 0.732421875,
+    "area_m2_per_min": 4471.875
+   },
+   {
+    "iter": 25,
+    "reward_per_step": 0.04569549113512039,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 4364.0625
+   },
+   {
+    "iter": 26,
+    "reward_per_step": 0.040199100971221924,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 3979.6874999999995
+   },
+   {
+    "iter": 27,
+    "reward_per_step": 0.044022731482982635,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 4471.875
+   },
+   {
+    "iter": 28,
+    "reward_per_step": 0.045372337102890015,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 4586.71875
+   },
+   {
+    "iter": 29,
+    "reward_per_step": 0.04903849959373474,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 5343.75
+   },
+   {
+    "iter": 30,
+    "reward_per_step": 0.05381746590137482,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 5467.96875
+   },
+   {
+    "iter": 31,
+    "reward_per_step": 0.05625712499022484,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 5728.125
+   },
+   {
+    "iter": 32,
+    "reward_per_step": 0.052422843873500824,
+    "crashes_per_min": 0.5859375,
+    "area_m2_per_min": 6025.78125
+   },
+   {
+    "iter": 33,
+    "reward_per_step": 0.05688704177737236,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 6210.9375
+   },
+   {
+    "iter": 34,
+    "reward_per_step": 0.05352701246738434,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 5725.78125
+   },
+   {
+    "iter": 35,
+    "reward_per_step": 0.052707649767398834,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 5660.15625
+   },
+   {
+    "iter": 36,
+    "reward_per_step": 0.05095774680376053,
+    "crashes_per_min": 0.43945312499999994,
+    "area_m2_per_min": 5657.8125
+   },
+   {
+    "iter": 37,
+    "reward_per_step": 0.05699107050895691,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 5758.59375
+   },
+   {
+    "iter": 38,
+    "reward_per_step": 0.057016946375370026,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6185.15625
+   },
+   {
+    "iter": 39,
+    "reward_per_step": 0.048860691487789154,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 5561.71875
+   },
+   {
+    "iter": 40,
+    "reward_per_step": 0.04421861469745636,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 4389.84375
+   },
+   {
+    "iter": 41,
+    "reward_per_step": 0.04068431258201599,
+    "crashes_per_min": 0.5859375,
+    "area_m2_per_min": 4441.40625
+   },
+   {
+    "iter": 42,
+    "reward_per_step": 0.043672364205121994,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 4235.15625
+   },
+   {
+    "iter": 43,
+    "reward_per_step": 0.05255160480737686,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 5226.5625
+   },
+   {
+    "iter": 44,
+    "reward_per_step": 0.055408306419849396,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 5782.03125
+   },
+   {
+    "iter": 45,
+    "reward_per_step": 0.05708382651209831,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 5784.375
+   },
+   {
+    "iter": 46,
+    "reward_per_step": 0.05749006196856499,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 5803.125
+   },
+   {
+    "iter": 47,
+    "reward_per_step": 0.06131657212972641,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6454.6875
+   },
+   {
+    "iter": 48,
+    "reward_per_step": 0.06581331044435501,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7155.468749999999
+   },
+   {
+    "iter": 49,
+    "reward_per_step": 0.06366729736328125,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 7045.3125
+   },
+   {
+    "iter": 50,
+    "reward_per_step": 0.06472635269165039,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6892.96875
+   },
+   {
+    "iter": 51,
+    "reward_per_step": 0.061729785054922104,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6332.8125
+   },
+   {
+    "iter": 52,
+    "reward_per_step": 0.06108727306127548,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6592.96875
+   },
+   {
+    "iter": 53,
+    "reward_per_step": 0.06006341800093651,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6325.78125
+   },
+   {
+    "iter": 54,
+    "reward_per_step": 0.05875690281391144,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 5868.75
+   },
+   {
+    "iter": 55,
+    "reward_per_step": 0.05734309181571007,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 5835.9375
+   },
+   {
+    "iter": 56,
+    "reward_per_step": 0.0641060620546341,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6646.875
+   },
+   {
+    "iter": 57,
+    "reward_per_step": 0.06187358871102333,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6555.46875
+   },
+   {
+    "iter": 58,
+    "reward_per_step": 0.061543554067611694,
+    "crashes_per_min": 0.43945312499999994,
+    "area_m2_per_min": 6766.40625
+   },
+   {
+    "iter": 59,
+    "reward_per_step": 0.06704794615507126,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7263.281249999999
+   },
+   {
+    "iter": 60,
+    "reward_per_step": 0.06813770532608032,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7050.0
+   },
+   {
+    "iter": 61,
+    "reward_per_step": 0.06358711421489716,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6522.65625
+   },
+   {
+    "iter": 62,
+    "reward_per_step": 0.0594358965754509,
+    "crashes_per_min": 0.5859375,
+    "area_m2_per_min": 6581.25
+   },
+   {
+    "iter": 63,
+    "reward_per_step": 0.061816658824682236,
+    "crashes_per_min": 0.43945312499999994,
+    "area_m2_per_min": 6853.125
+   },
+   {
+    "iter": 64,
+    "reward_per_step": 0.06341448426246643,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 6789.84375
+   },
+   {
+    "iter": 65,
+    "reward_per_step": 0.061260003596544266,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 6590.625
+   },
+   {
+    "iter": 66,
+    "reward_per_step": 0.06305121630430222,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6714.84375
+   },
+   {
+    "iter": 67,
+    "reward_per_step": 0.061885133385658264,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6274.21875
+   },
+   {
+    "iter": 68,
+    "reward_per_step": 0.061407655477523804,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6302.34375
+   },
+   {
+    "iter": 69,
+    "reward_per_step": 0.05949689447879791,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6161.71875
+   },
+   {
+    "iter": 70,
+    "reward_per_step": 0.05906817317008972,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6236.71875
+   },
+   {
+    "iter": 71,
+    "reward_per_step": 0.06400248408317566,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6677.34375
+   },
+   {
+    "iter": 72,
+    "reward_per_step": 0.0650041326880455,
+    "crashes_per_min": 0.43945312499999994,
+    "area_m2_per_min": 7148.437499999999
+   },
+   {
+    "iter": 73,
+    "reward_per_step": 0.06872337311506271,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7162.499999999999
+   },
+   {
+    "iter": 74,
+    "reward_per_step": 0.0670764297246933,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7251.562499999999
+   },
+   {
+    "iter": 75,
+    "reward_per_step": 0.06671842187643051,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 7267.968749999999
+   },
+   {
+    "iter": 76,
+    "reward_per_step": 0.06223626807332039,
+    "crashes_per_min": 0.43945312499999994,
+    "area_m2_per_min": 6839.0625
+   },
+   {
+    "iter": 77,
+    "reward_per_step": 0.06490439921617508,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6665.625
+   },
+   {
+    "iter": 78,
+    "reward_per_step": 0.06814523786306381,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7188.281249999999
+   },
+   {
+    "iter": 79,
+    "reward_per_step": 0.06868689507246017,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7132.031249999999
+   },
+   {
+    "iter": 80,
+    "reward_per_step": 0.06546299904584885,
+    "crashes_per_min": 0.43945312499999994,
+    "area_m2_per_min": 7204.687499999999
+   },
+   {
+    "iter": 81,
+    "reward_per_step": 0.06166417524218559,
+    "crashes_per_min": 0.5859375,
+    "area_m2_per_min": 6977.34375
+   },
+   {
+    "iter": 82,
+    "reward_per_step": 0.0684770941734314,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7256.249999999999
+   },
+   {
+    "iter": 83,
+    "reward_per_step": 0.06418005377054214,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6691.40625
+   },
+   {
+    "iter": 84,
+    "reward_per_step": 0.0676441490650177,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7239.843749999999
+   },
+   {
+    "iter": 85,
+    "reward_per_step": 0.07010721415281296,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7429.687499999999
+   },
+   {
+    "iter": 86,
+    "reward_per_step": 0.068159319460392,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7171.874999999999
+   },
+   {
+    "iter": 87,
+    "reward_per_step": 0.06230943277478218,
+    "crashes_per_min": 0.5859375,
+    "area_m2_per_min": 6982.03125
+   },
+   {
+    "iter": 88,
+    "reward_per_step": 0.06675238907337189,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7129.687499999999
+   },
+   {
+    "iter": 89,
+    "reward_per_step": 0.06744882464408875,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7108.593749999999
+   },
+   {
+    "iter": 90,
+    "reward_per_step": 0.06701331585645676,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6953.90625
+   },
+   {
+    "iter": 91,
+    "reward_per_step": 0.06273885071277618,
+    "crashes_per_min": 0.43945312499999994,
+    "area_m2_per_min": 6792.1875
+   },
+   {
+    "iter": 92,
+    "reward_per_step": 0.06746476143598557,
+    "crashes_per_min": 0.43945312499999994,
+    "area_m2_per_min": 7621.874999999999
+   },
+   {
+    "iter": 93,
+    "reward_per_step": 0.0666242465376854,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 7195.312499999999
+   },
+   {
+    "iter": 94,
+    "reward_per_step": 0.07019322365522385,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7485.937499999999
+   },
+   {
+    "iter": 95,
+    "reward_per_step": 0.06791440397500992,
+    "crashes_per_min": 0.43945312499999994,
+    "area_m2_per_min": 7567.968749999999
+   },
+   {
+    "iter": 96,
+    "reward_per_step": 0.07200311124324799,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7687.499999999999
+   },
+   {
+    "iter": 97,
+    "reward_per_step": 0.06965120136737823,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 7666.406249999999
+   },
+   {
+    "iter": 98,
+    "reward_per_step": 0.06940991431474686,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7436.718749999999
+   },
+   {
+    "iter": 99,
+    "reward_per_step": 0.07034826278686523,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7539.843749999999
+   },
+   {
+    "iter": 100,
+    "reward_per_step": 0.07002358138561249,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7511.718749999999
+   },
+   {
+    "iter": 101,
+    "reward_per_step": 0.07229935377836227,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7675.781249999999
+   },
+   {
+    "iter": 102,
+    "reward_per_step": 0.07357475161552429,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 8116.406249999999
+   },
+   {
+    "iter": 103,
+    "reward_per_step": 0.07028316706418991,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 7835.156249999999
+   },
+   {
+    "iter": 104,
+    "reward_per_step": 0.069846510887146,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7469.531249999999
+   },
+   {
+    "iter": 105,
+    "reward_per_step": 0.06974193453788757,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7424.999999999999
+   },
+   {
+    "iter": 106,
+    "reward_per_step": 0.06927444785833359,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7080.46875
+   },
+   {
+    "iter": 107,
+    "reward_per_step": 0.07016363739967346,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7293.749999999999
+   },
+   {
+    "iter": 108,
+    "reward_per_step": 0.0667371153831482,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6832.03125
+   },
+   {
+    "iter": 109,
+    "reward_per_step": 0.06711238622665405,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7010.15625
+   },
+   {
+    "iter": 110,
+    "reward_per_step": 0.07034846395254135,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7539.843749999999
+   },
+   {
+    "iter": 111,
+    "reward_per_step": 0.06880152225494385,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 7546.874999999999
+   },
+   {
+    "iter": 112,
+    "reward_per_step": 0.0706685334444046,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7614.843749999999
+   },
+   {
+    "iter": 113,
+    "reward_per_step": 0.06786826252937317,
+    "crashes_per_min": 0.5859375,
+    "area_m2_per_min": 7701.562499999999
+   },
+   {
+    "iter": 114,
+    "reward_per_step": 0.06832519918680191,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7204.687499999999
+   },
+   {
+    "iter": 115,
+    "reward_per_step": 0.06577958911657333,
+    "crashes_per_min": 0.43945312499999994,
+    "area_m2_per_min": 7153.124999999999
+   },
+   {
+    "iter": 116,
+    "reward_per_step": 0.0673784613609314,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6801.5625
+   },
+   {
+    "iter": 117,
+    "reward_per_step": 0.06798121333122253,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7085.156249999999
+   },
+   {
+    "iter": 118,
+    "reward_per_step": 0.06532306224107742,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6707.8125
+   },
+   {
+    "iter": 119,
+    "reward_per_step": 0.059643156826496124,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 6217.96875
+   },
+   {
+    "iter": 120,
+    "reward_per_step": 0.06328891217708588,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 6691.40625
+   },
+   {
+    "iter": 121,
+    "reward_per_step": 0.06644520908594131,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7003.125
+   },
+   {
+    "iter": 122,
+    "reward_per_step": 0.06670401990413666,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 7110.937499999999
+   },
+   {
+    "iter": 123,
+    "reward_per_step": 0.06738724559545517,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 7160.156249999999
+   },
+   {
+    "iter": 124,
+    "reward_per_step": 0.06804738938808441,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6867.1875
+   },
+   {
+    "iter": 125,
+    "reward_per_step": 0.06848950684070587,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 7497.656249999999
+   },
+   {
+    "iter": 126,
+    "reward_per_step": 0.06586875766515732,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 7146.093749999999
+   },
+   {
+    "iter": 127,
+    "reward_per_step": 0.06606891006231308,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6904.6875
+   },
+   {
+    "iter": 128,
+    "reward_per_step": 0.06636829674243927,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 7132.031249999999
+   },
+   {
+    "iter": 129,
+    "reward_per_step": 0.07019394636154175,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7282.031249999999
+   },
+   {
+    "iter": 130,
+    "reward_per_step": 0.06524990499019623,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6649.21875
+   },
+   {
+    "iter": 131,
+    "reward_per_step": 0.06907065212726593,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7038.28125
+   },
+   {
+    "iter": 132,
+    "reward_per_step": 0.06779356300830841,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6829.6875
+   },
+   {
+    "iter": 133,
+    "reward_per_step": 0.06631454825401306,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6646.875
+   },
+   {
+    "iter": 134,
+    "reward_per_step": 0.06164710596203804,
+    "crashes_per_min": 0.5859375,
+    "area_m2_per_min": 6848.4375
+   },
+   {
+    "iter": 135,
+    "reward_per_step": 0.06759053468704224,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6890.625
+   },
+   {
+    "iter": 136,
+    "reward_per_step": 0.06436983495950699,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 6724.21875
+   },
+   {
+    "iter": 137,
+    "reward_per_step": 0.06689885258674622,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 7150.781249999999
+   },
+   {
+    "iter": 138,
+    "reward_per_step": 0.07063573598861694,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7331.249999999999
+   },
+   {
+    "iter": 139,
+    "reward_per_step": 0.06865328550338745,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7010.15625
+   },
+   {
+    "iter": 140,
+    "reward_per_step": 0.06322392076253891,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6520.3125
+   },
+   {
+    "iter": 141,
+    "reward_per_step": 0.0661611407995224,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 6740.625
+   },
+   {
+    "iter": 142,
+    "reward_per_step": 0.06878282129764557,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7139.062499999999
+   },
+   {
+    "iter": 143,
+    "reward_per_step": 0.06515925377607346,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 6740.625
+   },
+   {
+    "iter": 144,
+    "reward_per_step": 0.06571240723133087,
+    "crashes_per_min": 0.29296875,
+    "area_m2_per_min": 7057.03125
+   },
+   {
+    "iter": 145,
+    "reward_per_step": 0.06910715252161026,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7225.781249999999
+   },
+   {
+    "iter": 146,
+    "reward_per_step": 0.07078082859516144,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7483.593749999999
+   },
+   {
+    "iter": 147,
+    "reward_per_step": 0.07168632745742798,
+    "crashes_per_min": 0.0,
+    "area_m2_per_min": 7518.749999999999
+   },
+   {
+    "iter": 148,
+    "reward_per_step": 0.07035679370164871,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7474.218749999999
+   },
+   {
+    "iter": 149,
+    "reward_per_step": 0.07018280774354935,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7748.437499999999
+   },
+   {
+    "iter": 150,
+    "reward_per_step": 0.0694618821144104,
+    "crashes_per_min": 0.146484375,
+    "area_m2_per_min": 7349.999999999999
+   }
+  ]
+ },
+ "meta": {
+  "budget": "quick",
+  "iters": 150,
+  "envs": 32,
+  "n_eval": 8,
+  "eval_s": 60.0,
+  "eval_map": "DroneArena-explore-eval",
+  "train_map": "DroneArena-explore-train",
+  "train_minutes": 2.49034823179245,
+  "params": {
+   "plain_rl": 9094,
+   "fly": 422,
+   "fly2": 1190
+  },
+  "labels": {
+   "regular": "Regular controller",
+   "plain_rl": "Plain RL (MLP)",
+   "fly": "Fly brain (no front eye)",
+   "fly2": "Fly brain (front eye)",
+   "teacher": "Teacher (knows the map)"
+  },
+  "colors": {
+   "regular": "#5b6770",
+   "plain_rl": "#b5485d",
+   "fly": "#e0a43a",
+   "fly2": "#2f7fc1",
+   "teacher": "#7a8b99"
+  },
+  "dt": 0.1
+ }
+}

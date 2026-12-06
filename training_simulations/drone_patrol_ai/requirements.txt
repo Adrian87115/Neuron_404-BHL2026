@@ -1,0 +1,3 @@
+numpy>=1.24
+torch>=2.1        # fly-brain controller and training (flybrain/)
+pytest>=7         # tests
